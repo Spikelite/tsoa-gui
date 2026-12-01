@@ -1,7 +1,8 @@
 import type { CSSProperties } from "react";
 
+import { useControls } from "../../controls/controls";
 import type { Battery } from "../../model/system";
-import { batteryGroups, cellDetails, type CellDetail } from "../details";
+import { batteryControlsGroup, batteryGroups, cellDetails, type CellDetail } from "../details";
 import { batteryState } from "../describe";
 import { Eased } from "../Eased";
 import * as f from "../format";
@@ -30,10 +31,11 @@ function rowsOf(cells: CellDetail[]): CellDetail[][] {
 export function BatteryDeck({ battery }: { battery: Battery }) {
   const cells = cellDetails(battery.cells, battery);
   const reach = Math.max(LEAST_REACH_V, ...cells.map((cell) => Math.abs(cell.offset_v ?? 0)));
+  const controls = batteryControlsGroup(useControls()?.states ?? [], battery);
 
   return (
     <Deck part="battery" title="Battery" status={battery.status} state={batteryState(battery)}
-      groups={batteryGroups(battery)} checks={battery.checks} drawnWith="Cells"
+      groups={batteryGroups(battery)} checks={battery.checks} drawnWith="Cells" controls={controls?.readings}
       aside={(
         <div className="fof-deck-head-charge">
           <p className="fof-deck-figure"><Eased value={battery.soc_percent} format={f.percent} /></p>

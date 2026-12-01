@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import type { Role, SessionState } from "../account/api";
 import type { Measured } from "../skins/readings";
 import { getControls, setCeiling, setControl, type ChangeResult, type ControlState } from "./api";
+import { describe } from "./kinds";
 
 // The controls a signed-in operator or admin can use, shared with every skin
 // through a context. Nobody else, a kiosk included, ever asks for them.
@@ -13,15 +14,12 @@ const RANK: Record<Role, number> = { viewer: 0, operator: 1, admin: 2 };
 // asked for again this often while someone who may change them is signed in.
 export const REFRESH_MS = 5000;
 
-// Breaker sizes to pick with one tap, every 5 A, of which those the limit may
-// be set to are offered. Anything else is typed, to a tenth of an amp.
-export const PRESETS_A = [10, 15, 20, 25, 30, 35, 40, 45, 50];
-export const STEP_A = 0.1;
-
-/** The highest the signed-in account may set a limit to now. */
+/** The highest the signed-in account may set a control to now. */
 export function highest(state: ControlState, admin: boolean): number {
-  // Until an admin sets the breaker size, only an admin may raise the limit.
-  const top = state.ceiling ?? (admin ? state.high : state.value) ?? state.value;
+  // Until an admin sets its highest, such as an input's breaker size, only an admin may raise it.
+  // A highest set for operators leaves an admin the device's own.
+  const past = admin && describe(state.name).ceiling?.bindsAdmins === false;
+  const top = (past ? state.high : state.ceiling ?? (admin ? state.high : state.value)) ?? state.value;
   return state.high === null ? top : Math.min(top, state.high);
 }
 

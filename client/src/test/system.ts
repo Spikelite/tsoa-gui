@@ -75,6 +75,8 @@ export const system: System = {
     power_w: 480,
     temperature_c: null,
     cut_off_soc_percent: 10,
+    charge_ceiling_percent: 90,
+    charge_resume_percent: 70,
     time_left: null,
     activity: "charging",
     max_charge_voltage_v: 28.4,

@@ -14,6 +14,8 @@ import * as f from "./format";
  */
 export type Measured = {
   label: string; value: number | null; format: f.Format; always?: boolean; control?: string; glance?: boolean;
+  /** For a setting, what to say about a value someone is about to set, where there is something to say. */
+  note?: (value: number) => string | null;
 };
 /** A reading that is a word rather than a number, left out where the system does not report it. */
 export type Worded = {

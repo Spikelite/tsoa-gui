@@ -141,6 +141,8 @@ Every change goes through one route on the server. It refuses a value the device
 
 The highest input current limit an inverter/charger reports is its transfer relay's rating, not what its input is plugged into, so an administrator sets each input's breaker size as its ceiling. Until one has, only an administrator can raise the limit. Nothing reaches the device until someone presses Set: a preset only chooses a value, in every skin. The minimal skin opens a panel under the row. In Sci-Fi FOF changing a setting takes over the frame: the sidebar becomes what the job needs, and inside the frame are the present and new values, the range, what the input is drawing, the presets, a keypad and a large Set, sized to the room there, so one layout serves a small panel and a TV and a kiosk needs no keyboard.
 
+Venus has no setting for how full to charge the battery. Where a service on the device keeps one in Venus's settings, a charge limit charging stops at and a recharge point it starts again at, the battery's page shows both beside its cut-off and offers them the same way, as whole percentages within the range the service registered. An operator can change the charge limit up to the highest an administrator sets for operators, and only an administrator moves the recharge point. The service does the charging; tsoa-gui only changes its settings, and only when someone presses Set.
+
 ## Data
 
 Readings come from Venus OS's MQTT feed, the one the device's own console uses. The model is built from the system summary service where it can be, so one build works across installations without per-device setup.

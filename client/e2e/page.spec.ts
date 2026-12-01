@@ -323,6 +323,39 @@ test("Sci-Fi FOF's limit screen fits inside the frame, with keys a finger can hi
   }
 });
 
+test("Sci-Fi FOF's charge limit opens the same screen, in whole percentages, and it fits", async ({ page }) => {
+  await heldStream(page, [system, 0]);
+  await page.route("**/api/session", (route) => route.fulfill({
+    json: { account: { name: "owner", role: "admin" }, setup_needed: false, csrf: "token" },
+  }));
+  await page.route("**/api/controls", (route) => route.fulfill({
+    json: [
+      { name: "charge-ceiling", value: 90, adjustable: true, low: 65, high: 100, ceiling: 95 },
+      { name: "charge-resume", value: 70, adjustable: true, low: 25, high: 95, ceiling: null },
+    ],
+  }));
+  for (const [width, height] of [[800, 480], [1366, 768], [1920, 1080], [3840, 2160]]) {
+    await page.setViewportSize({ width: width!, height: height! });
+    await page.goto("/?skin=sci-fi-fof&part=battery");
+    if (height! < 610) {
+      await page.getByRole("button", { name: "Controls", exact: true }).click();
+    }
+    await page.locator(".fof-deck-control").first().click();
+    await expect(page.getByRole("group", { name: "Presets" })).toBeVisible();
+    const measured = await page.evaluate(() => {
+      const well = document.querySelector(".fof-well")!;
+      const keys = [...document.querySelectorAll(".fof-limit button")].map((key) => key.getBoundingClientRect());
+      return {
+        over: well.scrollHeight - well.clientHeight,
+        smallest: Math.min(...keys.flatMap((key) => [key.width, key.height])),
+        point: [...document.querySelectorAll(".fof-limit-key")].some((key) => key.textContent === "."),
+      };
+    });
+    expect(measured, `${width} x ${height}`).toEqual({ over: 0, smallest: expect.any(Number), point: false });
+    expect(measured.smallest, `${width} x ${height}`).toBeGreaterThanOrEqual(44);
+  }
+});
+
 test("Sci-Fi FOF's pill on a reading that can be changed stands taller than its row, which keeps its height", async ({ page }) => {
   await heldStream(page, [system, 0]);
   await page.route("**/api/session", (route) => route.fulfill({

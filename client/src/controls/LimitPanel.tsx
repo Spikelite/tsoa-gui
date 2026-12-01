@@ -1,25 +1,31 @@
 import { useId, useState, type FormEvent } from "react";
 
 import { Refused } from "../account/api";
-import * as f from "../skins/format";
 import type { ControlState } from "./api";
-import { tenths, useLimitChange } from "./change";
-import { highest, PRESETS_A, STEP_A, type Controls } from "./controls";
+import { useChange } from "./change";
+import { highest, type Controls } from "./controls";
+import { describe, onStep, type Ceiling, type Kind } from "./kinds";
 
-const amps = f.amps;
-
-// A current limit's panel: the presets, which fill in the setting without
-// sending it, and a finer setting, the change shown as pending until the
-// device reports on it, and for an admin the breaker size it may not go above.
-export function LimitPanel(props: { label: string; state: ControlState; controls: Controls; onClose: () => void }) {
+// A setting's panel: the presets, which fill in the setting without sending
+// it, and a finer setting, the change shown as pending until the device
+// reports on it, and for an admin the highest it may be set to, where it has one.
+export function LimitPanel(props: {
+  label: string;
+  note?: (value: number) => string | null;
+  state: ControlState;
+  controls: Controls;
+  onClose: () => void;
+}) {
   const { state, controls } = props;
+  const { kind, ceiling } = describe(state.name);
   const heading = useId();
   const low = state.low ?? 0;
   const top = highest(state, controls.admin);
   const [typed, setTyped] = useState(String(state.value));
-  const { status, set, clear } = useLimitChange(state.name, controls);
+  const { status, set, clear } = useChange(state.name, controls, kind);
   const [typo, setTypo] = useState(false);
   const pending = status.kind === "pending";
+  const remark = typed.trim() === "" ? null : props.note?.(Number(typed)) ?? null;
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -27,7 +33,7 @@ export function LimitPanel(props: { label: string; state: ControlState; controls
     const unreadable = typed.trim() === "" || !Number.isFinite(value);
     setTypo(unreadable);
     if (!unreadable) {
-      void set(tenths(value));
+      void set(onStep(value, kind.step));
     }
   }
 
@@ -38,50 +44,56 @@ export function LimitPanel(props: { label: string; state: ControlState; controls
         <p>The device does not allow this to be changed now, as when a remote panel sets it.</p>
       ) : (
         <>
-          <div className="control-presets" role="group" aria-label="Breaker sizes">
-            {PRESETS_A.filter((preset) => preset >= low && preset <= top).map((preset) => (
+          <div className="control-presets" role="group" aria-label={kind.presetsName}>
+            {kind.presets.filter((preset) => preset >= low && preset <= top).map((preset) => (
               <button key={preset} type="button" disabled={pending} aria-pressed={String(preset) === typed}
                 onClick={() => {
                   setTyped(String(preset));
                   setTypo(false);
                   clear();
                 }}>
-                {preset} A
+                {kind.preset(preset)}
               </button>
             ))}
           </div>
           <form className="control-form" onSubmit={submit}>
             <label>
-              Amps
-              <input type="number" inputMode="decimal" step={STEP_A} min={low} max={top} value={typed}
-                disabled={pending} onChange={(event) => setTyped(event.target.value)} />
+              {kind.unit}
+              <input type="number" inputMode={kind.step < 1 ? "decimal" : "numeric"} step={kind.step} min={low} max={top}
+                value={typed} disabled={pending} onChange={(event) => setTyped(event.target.value)} />
             </label>
             <button type="submit" disabled={pending}>Set</button>
           </form>
-          {state.ceiling === null && !controls.admin && (
-            <p className="control-note">Until an admin sets the breaker size, the limit can only be lowered.</p>
+          {ceiling !== null && state.ceiling === null && !controls.admin && (
+            <p className="control-note">{ceiling.lowerOnly}</p>
           )}
+          {remark !== null && <p className="control-note">{remark}</p>}
         </>
       )}
       <p className={`control-status${typo || (status.kind === "done" && status.tone === "failed") ? " control-failed" : ""}`}
         role="status">
-        {typo ? "Type a number of amps." : status.kind === "pending" ? `Setting ${amps(status.value)}.`
+        {typo ? kind.typo : status.kind === "pending" ? `Setting ${kind.format(status.value)}.`
           : status.kind === "done" ? status.text : ""}
       </p>
-      {controls.admin && <CeilingForm state={state} controls={controls} />}
+      {controls.admin && ceiling !== null && <CeilingForm state={state} controls={controls} kind={kind} ceiling={ceiling} />}
       <button type="button" className="control-close" onClick={props.onClose}>Close</button>
     </section>
   );
 }
 
-function CeilingForm({ state, controls }: { state: ControlState; controls: Controls }) {
+function CeilingForm({ state, controls, kind, ceiling }: {
+  state: ControlState;
+  controls: Controls;
+  kind: Kind;
+  ceiling: Ceiling;
+}) {
   const [typed, setTyped] = useState(state.ceiling === null ? "" : String(state.ceiling));
   const [words, setWords] = useState("");
 
   async function save(value: number | null) {
     try {
       const saved = await controls.setCeiling(state.name, value);
-      setWords(saved.ceiling === null ? "No breaker size set." : `Breaker size ${amps(saved.ceiling)}.`);
+      setWords(saved.ceiling === null ? `No ${ceiling.name.toLowerCase()} set.` : `${ceiling.name} ${kind.format(saved.ceiling)}.`);
     } catch (error) {
       setWords(error instanceof Refused ? error.message : "Not saved.");
     }
@@ -91,23 +103,23 @@ function CeilingForm({ state, controls }: { state: ControlState; controls: Contr
     event.preventDefault();
     const value = Number(typed);
     if (typed.trim() === "" || !Number.isFinite(value) || value <= 0) {
-      setWords("Type the breaker's size in amps.");
+      setWords(ceiling.typo);
       return;
     }
-    void save(tenths(value));
+    void save(onStep(value, kind.step));
   }
 
   return (
     <form className="control-form control-ceiling" onSubmit={submit}>
       <label>
-        Breaker size
-        <input type="number" inputMode="decimal" step={STEP_A} min={0} max={state.high ?? undefined}
-          value={typed} onChange={(event) => setTyped(event.target.value)} />
+        {ceiling.name}
+        <input type="number" inputMode={kind.step < 1 ? "decimal" : "numeric"} step={kind.step} min={0}
+          max={state.high ?? undefined} value={typed} onChange={(event) => setTyped(event.target.value)} />
       </label>
       <button type="submit">Save</button>
       {state.ceiling !== null && <button type="button" onClick={() => void save(null)}>Remove</button>}
       <p className="control-note" role="status">
-        {words || "Nobody can set the limit above the breaker's size."}
+        {words || ceiling.rule}
       </p>
     </form>
   );

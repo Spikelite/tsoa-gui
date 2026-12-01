@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import { useControls } from "../../controls/controls";
 import type { AlarmCheck, PartName, System } from "../../model/system";
-import { batteryGroups, controlsGroup, inverterGroups, partDetail } from "../details";
+import { batteryControlsGroup, batteryGroups, controlsGroup, inverterGroups, partDetail } from "../details";
 import { useSmallPanel } from "./smallPanel";
 
 /** A section's color says what it holds, whatever else is on the page. Any other is the part's own, in sand. */
@@ -52,7 +52,11 @@ function pageSections(part: PartName, model: System, controls: { name: string; v
     return [];
   }
   if (part === "battery" && battery !== null) {
-    return [...batteryGroups(battery).map(({ title }) => section(title)), ...checksSection(battery.checks)];
+    return [
+      ...(batteryControlsGroup(controls, battery) ? [section(CONTROLS)] : []),
+      ...batteryGroups(battery).map(({ title }) => section(title)),
+      ...checksSection(battery.checks),
+    ];
   }
   if (part === "inverter_charger" && inverter !== null) {
     return [

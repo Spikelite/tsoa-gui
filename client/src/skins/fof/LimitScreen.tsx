@@ -2,8 +2,9 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { Refused } from "../../account/api";
 import type { ControlState } from "../../controls/api";
-import { tenths, useLimitChange } from "../../controls/change";
-import { highest, PRESETS_A, useControl, type Controls } from "../../controls/controls";
+import { useChange } from "../../controls/change";
+import { highest, useControl, type Controls } from "../../controls/controls";
+import { CHARGE_CEILING, CHARGE_RESUME, describe, onStep } from "../../controls/kinds";
 import type { System } from "../../model/system";
 import { inputOfLimit } from "../details";
 import * as f from "../format";
@@ -11,7 +12,6 @@ import type { Link } from "../link";
 import { inputName, type Measured } from "../readings";
 import { Frame } from "./Frame";
 
-const NUDGES = [["-1", -1], ["-0.1", -0.1], ["+0.1", 0.1], ["+1", 1]] as const;
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "Del"];
 
 /** The most a current is drawn on any phase of an input, if it is the input in use. */
@@ -24,19 +24,63 @@ function drawing(model: System, input: 1 | 2): number | null {
   return currents.length > 0 ? Math.max(...currents) : null;
 }
 
-/** What is typed so far with one more key, to a tenth and three figures. */
-function typedWith(typed: string, key: string): string {
+/** What is typed so far with one more key, to three figures and, where a value has them, a tenth. */
+function typedWith(typed: string, key: string, tenths: boolean): string {
   if (key === "Del") {
     return typed.slice(0, -1);
   }
   if (key === ".") {
-    return typed.includes(".") ? typed : `${typed || "0"}.`;
+    return !tenths || typed.includes(".") ? typed : `${typed || "0"}.`;
   }
   const [whole = "", part] = typed.split(".");
   return (part === undefined ? whole.length < 3 : part.length < 1) ? typed + key : typed;
 }
 
-// Changing a limit is a job of its own, so it takes over the frame: the
+type Fact = { label: string; value: string; tone: string; word?: boolean };
+
+/** What a setting is about: its name, what the sidebar says beside it, and the reading its rail marks. */
+interface Subject {
+  title: string;
+  /** The setting's own value, as the sidebar and the readout name it. */
+  name: string;
+  newName: string;
+  facts: Fact[];
+  marker: { value: number; lead: string; figure: string } | null;
+}
+
+function subjectOf(state: ControlState, model: System, label: string): Subject {
+  if (state.name === CHARGE_CEILING || state.name === CHARGE_RESUME) {
+    const battery = model.battery;
+    const soc = battery?.soc_percent ?? null;
+    const other = state.name === CHARGE_CEILING
+      ? { label: "Recharge point", value: battery?.charge_resume_percent ?? null }
+      : { label: "Charge limit", value: battery?.charge_ceiling_percent ?? null };
+    return {
+      title: label,
+      name: label,
+      newName: label,
+      facts: [
+        { label: "Battery now", value: soc === null ? "Not known" : f.percent(soc), tone: "periwinkle" },
+        { label: other.label, value: other.value === null ? "Not set" : f.percent(other.value), tone: "teal" },
+      ],
+      marker: soc === null ? null : { value: soc, lead: "Battery at", figure: f.percent(soc) },
+    };
+  }
+  const input = inputOfLimit(state.name);
+  const draw = drawing(model, input);
+  return {
+    title: `${inputName(input, model)} limit`,
+    name: "Limit",
+    newName: "New limit",
+    facts: [
+      { label: "Now drawing", value: draw === null ? "Not in use" : f.amps(draw), tone: "periwinkle" },
+      { label: "Wired to", value: `AC input ${input}`, tone: "teal", word: true },
+    ],
+    marker: draw === null ? null : { value: draw, lead: "Drawing", figure: f.amps(draw) },
+  };
+}
+
+// Changing a setting is a job of its own, so it takes over the frame: the
 // sidebar becomes what the job needs, and the frame's inside holds the
 // readout, the presets, the keys and a deliberate Set. Nothing reaches the
 // device until Set, and the device's answer, which can differ from what was
@@ -55,20 +99,27 @@ export function LimitScreen({ model, link, reading, onClose }: {
       onClose();
     }
   }, [gone, onClose]);
-  return control && <Job model={model} link={link} state={control.state} controls={control.controls} onClose={onClose} />;
+  return control && (
+    <Job model={model} link={link} label={reading.label} note={reading.note} state={control.state} controls={control.controls}
+      onClose={onClose} />
+  );
 }
 
-function Job({ model, link, state, controls, onClose }: {
+function Job({ model, link, label, note: remarkOn, state, controls, onClose }: {
   model: System;
   link: Link;
+  label: string;
+  note?: (value: number) => string | null;
   state: ControlState;
   controls: Controls;
   onClose: () => void;
 }) {
-  const input = inputOfLimit(state.name);
+  const { kind, noun, ceiling: limited } = describe(state.name);
+  const { format } = kind;
+  const subject = subjectOf(state, model, label);
   const root = useRef<HTMLDivElement>(null);
-  const { status, set, clear } = useLimitChange(state.name, controls);
-  const [mode, setMode] = useState<"limit" | "breaker">("limit");
+  const { status, set, clear } = useChange(state.name, controls, kind);
+  const [mode, setMode] = useState<"value" | "ceiling">("value");
   const [staged, setStaged] = useState(state.value);
   const [typed, setTyped] = useState<string | null>(null);
   const [saved, setSaved] = useState<{ text: string; failed: boolean } | null>(null);
@@ -84,37 +135,44 @@ function Job({ model, link, state, controls, onClose }: {
     };
   }, []);
 
-  const breaker = mode === "breaker";
-  const current = breaker ? state.ceiling : state.value;
-  const top = breaker ? (state.high ?? Infinity) : highest(state, controls.admin);
+  const setting = mode === "ceiling" && limited !== null;
+  const current = setting ? state.ceiling : state.value;
+  const top = setting ? (state.high ?? Infinity) : highest(state, controls.admin);
+  const low = setting ? null : state.low;
   const pending = status.kind === "pending";
-  const locked = !breaker && !state.adjustable;
+  const locked = !setting && !state.adjustable;
   const frozen = pending || locked;
-  const invalid = !(staged > 0) || staged > top;
+  const invalid = !(staged > 0) || staged > top || (low !== null && staged < low);
   const unchanged = staged === current;
 
   const stage = (value: number, text: string | null = null) => {
-    setStaged(tenths(Math.max(0, value)));
+    setStaged(onStep(Math.max(0, value), kind.step));
     setTyped(text);
     setSaved(null);
     clear();
   };
   const press = (key: string) => {
-    const next = typedWith(typed ?? "", key);
+    const next = typedWith(typed ?? "", key, kind.step < 1);
     stage(Number.parseFloat(next) || 0, next);
   };
-  const switchTo = (next: "limit" | "breaker") => {
+  const switchTo = (next: "value" | "ceiling") => {
     setMode(next);
-    stage(next === "breaker" ? (state.ceiling ?? 30) : state.value);
+    stage(next === "ceiling" ? (state.ceiling ?? limited?.start ?? state.value) : state.value);
   };
 
-  async function saveBreaker(value: number | null) {
+  async function saveCeiling(value: number | null) {
+    if (limited === null) {
+      return;
+    }
     try {
       const after = await controls.setCeiling(state.name, value);
-      setMode("limit");
+      setMode("value");
       setStaged(state.value);
       setTyped(null);
-      setSaved({ text: after.ceiling === null ? "No breaker size set." : `Breaker size saved: ${f.amps(after.ceiling)}.`, failed: false });
+      setSaved({
+        text: after.ceiling === null ? `No ${limited.name.toLowerCase()} set.` : `${limited.name} saved: ${format(after.ceiling)}.`,
+        failed: false,
+      });
     } catch (error) {
       setSaved({ text: error instanceof Refused ? error.message : "Not saved.", failed: true });
     }
@@ -124,8 +182,8 @@ function Job({ model, link, state, controls, onClose }: {
     if (frozen || invalid || unchanged) {
       return;
     }
-    if (breaker) {
-      await saveBreaker(staged);
+    if (setting) {
+      await saveCeiling(staged);
       return;
     }
     const now = await set(staged);
@@ -141,7 +199,7 @@ function Job({ model, link, state, controls, onClose }: {
     } else if (event.key === "Backspace") {
       press("Del");
     } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-      const step = event.shiftKey ? 1 : 0.1;
+      const step = event.shiftKey ? kind.nudges[0] : kind.nudges[1];
       stage(staged + (event.key === "ArrowUp" ? step : -step));
     } else if (event.key === "Enter" && !(event.target instanceof HTMLButtonElement)) {
       void go();
@@ -153,13 +211,15 @@ function Job({ model, link, state, controls, onClose }: {
     event.preventDefault();
   }
 
-  const ceiling = state.ceiling;
+  const ceiling = limited === null ? null : state.ceiling;
+  // An admin with no highest set, or past one set for operators, has the device's own.
+  const open = controls.admin && (ceiling === null || limited?.bindsAdmins === false);
   const [note, tone] = ((): [string, string] => {
     if (locked) {
       return ["The device does not allow this to be changed now, as when a remote panel sets it.", "unsure"];
     }
     if (status.kind === "pending") {
-      return [`Sending ${f.amps(status.value)}. Waiting for the device.`, "busy"];
+      return [`Sending ${format(status.value)}. Waiting for the device.`, "busy"];
     }
     if (status.kind === "done") {
       return [status.text, status.tone];
@@ -168,55 +228,62 @@ function Job({ model, link, state, controls, onClose }: {
       return [saved.text, saved.failed ? "failed" : "good"];
     }
     if (staged > top) {
-      const why = breaker || (ceiling === null && controls.admin) ? `the device's ${f.amps(top)}`
-        : ceiling !== null ? `the breaker size of ${f.amps(ceiling)}` : "the present limit";
+      const why = setting || limited === null || open ? `the device's ${format(top)}`
+        : ceiling !== null ? `the ${limited.name.toLowerCase()} of ${format(ceiling)}` : `the present ${noun}`;
       return [`That is above ${why}.`, "failed"];
     }
-    if (breaker) {
-      return ["Nobody can set the limit above the breaker's size.", ""];
+    if (low !== null && staged < low) {
+      return [`That is below the device's ${format(low)}.`, "failed"];
     }
-    if (ceiling === null) {
-      return controls.admin
-        ? ["No breaker size set. You can go up to the device's most, which is its relay rating.", "unsure"]
-        : ["Until an admin sets the breaker size, the limit can only be lowered.", "unsure"];
+    const remark = setting ? null : remarkOn?.(staged) ?? null;
+    if (remark !== null) {
+      return [remark, "unsure"];
+    }
+    if (setting) {
+      return [limited.rule, ""];
+    }
+    if (limited !== null && ceiling === null) {
+      return controls.admin ? [limited.noneForAdmin, "unsure"] : [limited.lowerOnly, "unsure"];
     }
     return ["", ""];
   })();
 
-  const goWords = pending ? "Sending" : locked ? "Locked" : unchanged && !breaker ? "No change"
-    : `${breaker ? "Save" : "Set"} ${f.amps(staged)}`;
-  const draw = drawing(model, input);
-  const low = state.low ?? 0;
-  const presets = PRESETS_A.filter((preset) => preset >= low && preset <= top);
-  // The rail runs to the most that can be set, within reason: a relay rating far
-  // above any breaker would squash everything that matters at its left end.
-  const railTop = Math.min(Math.max(Number.isFinite(top) ? top : 60, 10), 60);
-  const railEnd = breaker ? `Device most ${f.amps(state.high ?? 0)}`
-    : ceiling !== null ? `Breaker ${f.amps(ceiling)}`
-    : controls.admin ? `Device most ${f.amps(state.high ?? 0)}` : `Now ${f.amps(state.value)}`;
+  const goWords = pending ? "Sending" : locked ? "Locked" : unchanged && !setting ? "No change"
+    : `${setting ? "Save" : "Set"} ${format(staged)}`;
+  const presets = kind.presets.filter((preset) => preset >= (low ?? 0) && preset <= top);
+  const railTop = kind.railTop(top);
+  const railEnd = setting || limited === null || open ? `Device most ${format(state.high ?? 0)}`
+    : ceiling !== null ? `${limited.short} ${format(ceiling)}` : `Now ${format(state.value)}`;
+  const marker = setting ? null : subject.marker;
+  const [big, small] = kind.nudges;
+  const nudges = [[`-${big}`, -big], [`-${small}`, -small], [`+${small}`, small], [`+${big}`, big]] as const;
+  const keys = KEYS.map((name) => (name === "." && kind.step >= 1 ? null : name));
 
   const side = (
     <>
-      <button type="button" className="fof-tone-sand" aria-pressed={!breaker} onClick={() => switchTo("limit")}>
-        Limit<b>{f.amps(state.value)}</b>
+      <button type="button" className="fof-tone-sand" aria-pressed={!setting} onClick={() => switchTo("value")}>
+        {subject.name}<b>{format(state.value)}</b>
       </button>
-      {controls.admin ? (
-        <button type="button" className="fof-tone-lavender" aria-pressed={breaker}
-          onClick={() => switchTo(breaker ? "limit" : "breaker")}>
-          Breaker<b>{ceiling === null ? "Not set" : f.amps(ceiling)}</b>
+      {limited !== null && (controls.admin ? (
+        <button type="button" className="fof-tone-lavender" aria-pressed={setting}
+          onClick={() => switchTo(setting ? "value" : "ceiling")}>
+          {limited.short}<b>{ceiling === null ? "Not set" : format(ceiling)}</b>
         </button>
       ) : (
-        <div className="fof-tone-lavender">Breaker<b>{ceiling === null ? "Not set" : f.amps(ceiling)}</b></div>
-      )}
-      <div className="fof-tone-periwinkle">Now drawing<b>{draw === null ? "Not in use" : f.amps(draw)}</b></div>
-      <div className="fof-tone-teal">Wired to<b className="fof-word">AC input {input}</b></div>
+        <div className="fof-tone-lavender">{limited.short}<b>{ceiling === null ? "Not set" : format(ceiling)}</b></div>
+      ))}
+      {subject.facts.map((fact) => (
+        <div key={fact.label} className={`fof-tone-${fact.tone}`}>
+          {fact.label}<b className={fact.word ? "fof-word" : undefined}>{fact.value}</b>
+        </div>
+      ))}
     </>
   );
 
   return (
     <>
       <Frame model={model} state={link}
-        job={{ title: breaker ? "Breaker size" : `${inputName(input, model)} limit`, side, onCancel: onClose }} />
+        job={{ title: setting ? limited.name : subject.title, side, onCancel: onClose }} />
       <div className="fof-well">
         <div className="fof-limit-area">
           <div ref={root} className="fof-limit" tabIndex={-1} onKeyDown={key}>
@@ -224,51 +291,51 @@ function Job({ model, link, state, controls, onClose }: {
               <div className="fof-limit-readout">
                 <div className="fof-limit-now">
                   <span>Now</span>
-                  <b>{current === null ? "None" : f.amps(current)}</b>
+                  <b>{current === null ? "None" : format(current)}</b>
                 </div>
                 <span className="fof-limit-arrow" aria-hidden="true" />
                 <div className={`fof-limit-new${unchanged ? " fof-limit-same" : ""}`}>
-                  <span>{breaker ? "New size" : "New limit"}</span>
-                  <b>{f.amps(staged)}</b>
+                  <span>{setting ? limited.newName : subject.newName}</span>
+                  <b>{format(staged)}</b>
                 </div>
               </div>
               <div>
                 <div className={`fof-limit-rail${pending ? " fof-limit-rail-pending" : ""}`} aria-hidden="true">
                   <span style={{ width: `${Math.min(100, (staged / railTop) * 100)}%` }} />
-                  {!breaker && draw !== null && <i style={{ left: `${Math.min(100, (draw / railTop) * 100)}%` }} />}
+                  {marker !== null && <i style={{ left: `${Math.min(100, (marker.value / railTop) * 100)}%` }} />}
                 </div>
                 <div className="fof-limit-legend">
-                  {!breaker && draw !== null ? <span>Drawing <b>{f.amps(draw)}</b> now</span> : <span />}
+                  {marker !== null ? <span>{marker.lead} <b>{marker.figure}</b> now</span> : <span />}
                   <span>{railEnd}</span>
                 </div>
               </div>
               <div className={`fof-limit-note${tone ? ` fof-limit-note-${tone}` : ""}`} role="status">{note}</div>
-              <div className="fof-limit-presets" role="group" aria-label="Breaker sizes">
+              <div className="fof-limit-presets" role="group" aria-label={kind.presetsName}>
                 {presets.map((preset) => (
                   <button key={preset} type="button" className="fof-key fof-key-pill" aria-pressed={preset === staged}
                     disabled={frozen} onClick={() => stage(preset)}>
-                    {preset} A
+                    {kind.preset(preset)}
                   </button>
                 ))}
               </div>
-              {breaker && ceiling !== null && (
+              {setting && ceiling !== null && (
                 <button type="button" className="fof-key fof-key-pill fof-tone-lavender fof-limit-remove"
-                  onClick={() => void saveBreaker(null)}>
+                  onClick={() => void saveCeiling(null)}>
                   Remove
                 </button>
               )}
             </div>
             <div className="fof-limit-pad">
               <div className="fof-limit-nudges">
-                {NUDGES.map(([words, amount]) => (
-                  <button key={words} type="button" className="fof-key fof-tone-lavender" aria-label={`${words} amps`}
-                    disabled={frozen} onClick={() => stage(staged + amount)}>
+                {nudges.map(([words, amount]) => (
+                  <button key={words} type="button" className="fof-key fof-tone-lavender"
+                    aria-label={`${words} ${kind.unit.toLowerCase()}`} disabled={frozen} onClick={() => stage(staged + amount)}>
                     {words}
                   </button>
                 ))}
               </div>
               <div className="fof-limit-keys">
-                {KEYS.map((name) => (
+                {keys.map((name, index) => name === null ? <span key={index} aria-hidden="true" /> : (
                   <button key={name} type="button" disabled={frozen} onClick={() => press(name)}
                     className={`fof-key fof-limit-key ${name === "." || name === "Del" ? "fof-tone-lavender" : "fof-tone-periwinkle"}`}>
                     {name}

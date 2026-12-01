@@ -369,6 +369,14 @@ export interface Battery {
    */
   cut_off_soc_percent: number | null;
   /**
+   * The state of charge charging stops at, where a service on the device keeps one in Venus's settings.
+   */
+  charge_ceiling_percent: number | null;
+  /**
+   * The state of charge charging starts again at, once it has stopped at the ceiling.
+   */
+  charge_resume_percent: number | null;
+  /**
    * Time to empty or to full. None while idle, or where the battery's capacity is not known.
    */
   time_left: TimeLeft | null;

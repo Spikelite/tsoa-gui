@@ -225,6 +225,11 @@ class Battery(Part):
     cut_off_soc_percent: float | None = Field(
         None, description="The state of charge at which the system cuts its AC loads to protect the battery: "
                           "ESS's minimum where the device has one, otherwise tsoa-gui's own setting.")
+    charge_ceiling_percent: float | None = Field(
+        None, description="The state of charge charging stops at, where a service on the device keeps one in "
+                          "Venus's settings.")
+    charge_resume_percent: float | None = Field(
+        None, description="The state of charge charging starts again at, once it has stopped at the ceiling.")
     time_left: TimeLeft | None = Field(
         None, description="Time to empty or to full. None while idle, or where the battery's capacity is not "
                           "known.")
