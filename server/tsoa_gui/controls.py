@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from .accounts import Account, Accounts, Change, Outcome, Role, Session
 from .signin import requires
 from .venus import CHARGE_CEILING, CHARGE_RESUME, Bounds, Device, NotConnected, Readings, vebus_instance
+from .weather import WeatherAlerts, alert_words
 
 # Venus usually reports a new value within a second or two; a busy device can take longer.
 CONFIRM_WITHIN_S = 10.0
@@ -124,6 +125,9 @@ def _range(low: float | None, high: float | None) -> str:
 class NewValue(BaseModel):
     # Strict, so that a string or true is refused rather than read as a number.
     value: Annotated[float, Field(strict=True, allow_inf_nan=False)]
+    # Whether the person changing the charge ceiling while a weather alert
+    # holds it raised has said to end the raise.
+    end_raise: Annotated[bool, Field(strict=True)] = False
 
 
 class NewCeiling(BaseModel):
@@ -154,9 +158,12 @@ class ChangeOut(BaseModel):
     outcome: Outcome
     reason: str | None
     reported: Any
+    # Made by tsoa-gui itself, such as for a weather alert, which account then names.
+    automatic: bool
 
 
-def router(accounts: Accounts, device: Device, controls: Sequence[Control] = CONTROLS) -> APIRouter:
+def router(accounts: Accounts, device: Device, controls: Sequence[Control] = CONTROLS,
+           weather: WeatherAlerts | None = None) -> APIRouter:
     api = APIRouter(prefix="/api")
     by_name = {control.name: control for control in controls}
     Viewer = Annotated[tuple[Session, Account], Depends(requires(accounts, Role.VIEWER))]
@@ -194,11 +201,13 @@ def router(accounts: Accounts, device: Device, controls: Sequence[Control] = CON
         key = None if instance is None else (control.service, instance, control.path)
         old = None if key is None else readings.get(*key)
 
+        ends: str | None = None
+
         async def record(outcome: Outcome, reason: str | None = None) -> ChangeOut:
             # Each record is a synced write to the device's storage, kept off the event loop.
             made = await asyncio.to_thread(accounts.record_change, Change(
                 at=time.time(), account=account.name, control=control.name, instance=instance, old=old,
-                new=form.value, outcome=outcome, reason=reason,
+                new=form.value, outcome=outcome, reason=reason or ends,
                 reported=None if outcome == "refused" or key is None else readings.get(*key)))
             return _out(made)
 
@@ -221,11 +230,18 @@ def router(accounts: Accounts, device: Device, controls: Sequence[Control] = CON
         if form.value == old:
             # Nothing to write, and a device reports a value again only once it changes.
             return await record("confirmed")
+        raised = None if weather is None or control.path != CHARGE_CEILING else await weather.raised()
+        if raised is not None:
+            if not form.end_raise:
+                await refuse(409, "A weather alert holds the charge limit at full. Changing it ends that.")
+            ends = f"Ends the raise for {alert_words(raised.alerts)}."
         updates = readings.updates.get(key, 0)
         try:
             await device.write(control.service, instance, control.path, control.written(form.value))
         except NotConnected:
             await refuse(503, "The device cannot be reached. Try again in a moment.")
+        if raised is not None and weather is not None:
+            await weather.end_raise()
         reported = await device.reports(key, after=updates, within=CONFIRM_WITHIN_S)
         return await record("confirmed" if reported else "unconfirmed")
 
@@ -257,4 +273,4 @@ def _out(change: Change) -> ChangeOut:
     assert change.id is not None
     return ChangeOut(id=change.id, at=change.at, account=change.account, control=change.control,
                      instance=change.instance, old=change.old, new=change.new, outcome=change.outcome,
-                     reason=change.reason, reported=change.reported)
+                     reason=change.reason, reported=change.reported, automatic=change.automatic)

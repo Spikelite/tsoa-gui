@@ -9,7 +9,7 @@ import type { System } from "../../model/system";
 import { inputOfLimit } from "../details";
 import * as f from "../format";
 import type { Link } from "../link";
-import { inputName, type Measured } from "../readings";
+import { inputName, type Confirm, type Measured } from "../readings";
 import { Frame } from "./Frame";
 
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "Del"];
@@ -84,7 +84,9 @@ function subjectOf(state: ControlState, model: System, label: string): Subject {
 // sidebar becomes what the job needs, and the frame's inside holds the
 // readout, the presets, the keys and a deliberate Set. Nothing reaches the
 // device until Set, and the device's answer, which can differ from what was
-// asked for, is what the screen then shows.
+// asked for, is what the screen then shows. A change that ends something,
+// such as a weather alert's hold, is asked about first, with the answers in
+// place of the presets.
 export function LimitScreen({ model, link, reading, onClose }: {
   model: System;
   link: Link;
@@ -100,16 +102,17 @@ export function LimitScreen({ model, link, reading, onClose }: {
     }
   }, [gone, onClose]);
   return control && (
-    <Job model={model} link={link} label={reading.label} note={reading.note} state={control.state} controls={control.controls}
-      onClose={onClose} />
+    <Job model={model} link={link} label={reading.label} note={reading.note} confirm={reading.confirm}
+      state={control.state} controls={control.controls} onClose={onClose} />
   );
 }
 
-function Job({ model, link, label, note: remarkOn, state, controls, onClose }: {
+function Job({ model, link, label, note: remarkOn, confirm, state, controls, onClose }: {
   model: System;
   link: Link;
   label: string;
   note?: (value: number) => string | null;
+  confirm?: (value: number) => Confirm | null;
   state: ControlState;
   controls: Controls;
   onClose: () => void;
@@ -123,6 +126,8 @@ function Job({ model, link, label, note: remarkOn, state, controls, onClose }: {
   const [staged, setStaged] = useState(state.value);
   const [typed, setTyped] = useState<string | null>(null);
   const [saved, setSaved] = useState<{ text: string; failed: boolean } | null>(null);
+  const [asking, setAsking] = useState<Confirm | null>(null);
+  const [kept, setKept] = useState(false);
 
   // Keys work from the moment the screen opens, and focus goes back after.
   useEffect(() => {
@@ -149,6 +154,8 @@ function Job({ model, link, label, note: remarkOn, state, controls, onClose }: {
     setStaged(onStep(Math.max(0, value), kind.step));
     setTyped(text);
     setSaved(null);
+    setAsking(null);
+    setKept(false);
     clear();
   };
   const press = (key: string) => {
@@ -178,7 +185,7 @@ function Job({ model, link, label, note: remarkOn, state, controls, onClose }: {
     }
   }
 
-  async function go() {
+  async function go(answered = false) {
     if (frozen || invalid || unchanged) {
       return;
     }
@@ -186,11 +193,23 @@ function Job({ model, link, label, note: remarkOn, state, controls, onClose }: {
       await saveCeiling(staged);
       return;
     }
-    const now = await set(staged);
+    const question = answered ? null : confirm?.(staged) ?? null;
+    if (question !== null) {
+      setAsking(question);
+      setKept(false);
+      return;
+    }
+    setAsking(null);
+    const now = await set(staged, answered);
     if (now !== null) {
       setStaged(now);
       setTyped(null);
     }
+  }
+
+  function keep() {
+    setAsking(null);
+    setKept(true);
   }
 
   function key(event: KeyboardEvent) {
@@ -202,9 +221,15 @@ function Job({ model, link, label, note: remarkOn, state, controls, onClose }: {
       const step = event.shiftKey ? kind.nudges[0] : kind.nudges[1];
       stage(staged + (event.key === "ArrowUp" ? step : -step));
     } else if (event.key === "Enter" && !(event.target instanceof HTMLButtonElement)) {
-      void go();
+      if (asking === null) {
+        void go();
+      }
     } else if (event.key === "Escape") {
-      onClose();
+      if (asking !== null) {
+        keep();
+      } else {
+        onClose();
+      }
     } else {
       return;
     }
@@ -220,6 +245,12 @@ function Job({ model, link, label, note: remarkOn, state, controls, onClose }: {
     }
     if (status.kind === "pending") {
       return [`Sending ${format(status.value)}. Waiting for the device.`, "busy"];
+    }
+    if (asking !== null) {
+      return [asking.question, "unsure"];
+    }
+    if (kept) {
+      return ["Not changed.", ""];
     }
     if (status.kind === "done") {
       return [status.text, status.tone];
@@ -248,8 +279,8 @@ function Job({ model, link, label, note: remarkOn, state, controls, onClose }: {
     return ["", ""];
   })();
 
-  const goWords = pending ? "Sending" : locked ? "Locked" : unchanged && !setting ? "No change"
-    : `${setting ? "Save" : "Set"} ${format(staged)}`;
+  const goWords = pending ? "Sending" : locked ? "Locked" : asking !== null ? "Answer first"
+    : unchanged && !setting ? "No change" : `${setting ? "Save" : "Set"} ${format(staged)}`;
   const presets = kind.presets.filter((preset) => preset >= (low ?? 0) && preset <= top);
   const railTop = kind.railTop(top);
   const railEnd = setting || limited === null || open ? `Device most ${format(state.high ?? 0)}`
@@ -310,14 +341,26 @@ function Job({ model, link, label, note: remarkOn, state, controls, onClose }: {
                 </div>
               </div>
               <div className={`fof-limit-note${tone ? ` fof-limit-note-${tone}` : ""}`} role="status">{note}</div>
-              <div className="fof-limit-presets" role="group" aria-label={kind.presetsName}>
-                {presets.map((preset) => (
-                  <button key={preset} type="button" className="fof-key fof-key-pill" aria-pressed={preset === staged}
-                    disabled={frozen} onClick={() => stage(preset)}>
-                    {kind.preset(preset)}
+              {asking !== null ? (
+                <div className="fof-limit-presets fof-limit-answers" role="group"
+                  aria-label={`Before setting ${format(staged)}`}>
+                  <button type="button" className="fof-key fof-key-pill" onClick={() => void go(true)}>
+                    {asking.go}
                   </button>
-                ))}
-              </div>
+                  <button type="button" className="fof-key fof-key-pill fof-tone-lavender" onClick={keep}>
+                    {asking.keep}
+                  </button>
+                </div>
+              ) : (
+                <div className="fof-limit-presets" role="group" aria-label={kind.presetsName}>
+                  {presets.map((preset) => (
+                    <button key={preset} type="button" className="fof-key fof-key-pill" aria-pressed={preset === staged}
+                      disabled={frozen} onClick={() => stage(preset)}>
+                      {kind.preset(preset)}
+                    </button>
+                  ))}
+                </div>
+              )}
               {setting && ceiling !== null && (
                 <button type="button" className="fof-key fof-key-pill fof-tone-lavender fof-limit-remove"
                   onClick={() => void saveCeiling(null)}>
@@ -343,7 +386,7 @@ function Job({ model, link, label, note: remarkOn, state, controls, onClose }: {
                 ))}
               </div>
               <button type="button" className={`fof-key fof-limit-go${pending ? " fof-key-waiting" : ""}`}
-                disabled={frozen || invalid || unchanged} onClick={() => void go()}>
+                disabled={frozen || invalid || unchanged || asking !== null} onClick={() => void go()}>
                 {goWords}
               </button>
             </div>

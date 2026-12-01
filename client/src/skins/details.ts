@@ -6,7 +6,7 @@ import type {
 import { batteryState, generatorState, gridState, inverterState, MODES, partTitle, solarState } from "./describe";
 import * as f from "./format";
 import { CHARGE_CEILING, CHARGE_RESUME } from "../controls/kinds";
-import { dcLoadsState, inputName, timeLeftReadings, type Measured, type Reading } from "./readings";
+import { dcLoadsState, inputName, isWorded, timeLeftReadings, type Measured, type Reading } from "./readings";
 
 // What a part's own page shows, shared by every skin as readings.ts is for
 // the overview: readings in titled groups, and for a battery that reports
@@ -85,7 +85,7 @@ export function batteryGroups(battery: Battery): DetailGroup[] {
         { label: "Health", value: battery.health_percent, format: f.percent },
         ...timeLeftReadings(battery),
         { label: "Cut-off", value: battery.cut_off_soc_percent, format: f.percent },
-        ...chargeSettings(battery, battery.charge_ceiling_percent, battery.charge_resume_percent),
+        ...chargeSettings(battery, battery.charge_ceiling_percent, battery.charge_resume_percent, true),
       ],
     },
     {
@@ -217,18 +217,41 @@ export function controlsGroup(
   return readings.length > 0 ? { title: "Controls", readings } : null;
 }
 
+/** Alerts named in a sentence: a Wind Advisory, or a Wind Advisory and an Ice Storm Warning. */
+export function alertWords(names: string[]): string {
+  const words = names.map((name) => `${/^[AEIOU]/.test(name) ? "an" : "a"} ${name}`);
+  return words.length < 2 ? (words[0] ?? "weather alerts") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+}
+
 /**
  * Where charging stops and where it starts again. Each meeting the other
  * cannot work as set, and what happens then is the service's own, so a value
  * that does is allowed and noted, on either setting, since an operator can
- * move only the charge limit.
+ * move only the charge limit. Where a weather alert holds the limit at full,
+ * the battery's Charge section, given why, also says which alert, and what
+ * the limit goes back to and when; changing the limit then ends the hold,
+ * which is asked about first.
  */
-function chargeSettings(battery: Battery, limit: number | null, recharge: number | null): Measured[] {
+function chargeSettings(battery: Battery, limit: number | null, recharge: number | null, why = false): Reading[] {
   const meets = (words: string, other: number | null, reached: (value: number, other: number) => boolean) =>
     (value: number) => (other !== null && reached(value, other) ? `That is ${words} of ${f.percent(other)}.` : null);
+  const raise = battery.charge_raise;
+  const confirm = raise === null ? undefined : (value: number) => (value === limit ? null : {
+    question: raise.alerts.length > 0
+      ? `The charge limit is held at full for ${alertWords(raise.alerts)}. Set ${f.percent(value)} instead, and stop holding it for ${raise.alerts.length > 1 ? "these alerts" : "this alert"}?`
+      : `The charge limit is held at full until it goes back to ${f.percent(raise.returns_to_percent)}. Set ${f.percent(value)} now instead?`,
+    go: `Set ${f.percent(value)}`,
+    keep: "Keep it full",
+  });
+  const held: Reading[] = !why || raise === null ? [] : [
+    ...worded("Weather alert", [raise.alerts.length > 0 ? raise.alerts.join(", ") : "Cleared"]),
+    { label: "Goes back to", value: raise.returns_to_percent, format: f.percent },
+    { label: "Goes back in", value: raise.returns_in_s, format: f.duration },
+  ];
   return [
-    { label: "Charge limit", value: limit, format: f.percent, control: CHARGE_CEILING,
+    { label: "Charge limit", value: limit, format: f.percent, control: CHARGE_CEILING, confirm,
       note: meets("at or below the recharge point", battery.charge_resume_percent, (value, other) => value <= other) },
+    ...held,
     { label: "Recharge point", value: recharge, format: f.percent, control: CHARGE_RESUME,
       note: meets("at or above the charge limit", battery.charge_ceiling_percent, (value, other) => value >= other) },
   ];
@@ -243,7 +266,8 @@ export function batteryControlsGroup(controls: { name: string; value: number }[]
   const limit = value(CHARGE_CEILING);
   const recharge = value(CHARGE_RESUME);
   const readings = chargeSettings(battery, limit ?? null, recharge ?? null)
-    .filter((reading) => (reading.control === CHARGE_CEILING ? limit : recharge) !== undefined);
+    .filter((reading): reading is Measured => !isWorded(reading)
+      && (reading.control === CHARGE_CEILING ? limit : recharge) !== undefined);
   return readings.length > 0 ? { title: "Controls", readings } : null;
 }
 

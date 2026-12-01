@@ -17,7 +17,7 @@ export function AccountFrame({ title, children }: { title: string; children: Rea
   );
 }
 
-export function Field({ label, value, onChange, type = "text", autoComplete, autoFocus, hint }: {
+export function Field({ label, value, onChange, type = "text", autoComplete, autoFocus, hint, inputMode }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
@@ -25,13 +25,15 @@ export function Field({ label, value, onChange, type = "text", autoComplete, aut
   autoComplete?: string;
   autoFocus?: boolean;
   hint?: string;
+  /** The keyboard a phone shows, for a field that takes a number. */
+  inputMode?: "decimal" | "numeric";
 }) {
   const id = useId();
   return (
     <div className="account-field">
       <label htmlFor={id}>{label}</label>
       <input id={id} type={type} value={value} onChange={(event) => onChange(event.target.value)}
-        autoComplete={autoComplete} autoFocus={autoFocus} spellCheck={false} autoCapitalize="off"
+        autoComplete={autoComplete} autoFocus={autoFocus} spellCheck={false} autoCapitalize="off" inputMode={inputMode}
         aria-describedby={hint ? `${id}-hint` : undefined} />
       {hint && <span id={`${id}-hint`} className="account-hint">{hint}</span>}
     </div>

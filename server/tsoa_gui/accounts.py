@@ -104,6 +104,16 @@ UPGRADES = [
         value REAL NOT NULL
     );
     """,
+    # Whether tsoa-gui made a change by itself rather than for an account,
+    # and what the server keeps for itself by name, such as its weather alert
+    # settings, each as JSON.
+    """
+    ALTER TABLE changes ADD COLUMN automatic INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE kept (
+        name TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+    """,
 ]
 
 
@@ -155,6 +165,8 @@ class Change:
     reason: str | None = None
     # The value as the device last reported it, which it may have changed from new.
     reported: Any = None
+    # Made by tsoa-gui itself, such as for a weather alert, with account naming what made it.
+    automatic: bool = False
     id: int | None = None
 
 
@@ -461,21 +473,22 @@ class Accounts:
         """Adds change to the history, which keeps every one, and returns it with its id."""
         with self._lock, self._transaction():
             cursor = self._db.execute(
-                "INSERT INTO changes (at, account, control, instance, old, new, outcome, reason, reported)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO changes (at, account, control, instance, old, new, outcome, reason, reported, automatic)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (change.at, change.account, change.control, change.instance, _json(change.old),
-                 json.dumps(change.new), change.outcome, change.reason, _json(change.reported)))
+                 json.dumps(change.new), change.outcome, change.reason, _json(change.reported), int(change.automatic)))
         return replace(change, id=cursor.lastrowid)
 
     def changes(self, before: int | None = None, limit: int = 100) -> list[Change]:
         """The changes made before the one whose id is before, or the latest ones, newest first."""
         with self._lock:
             rows = self._db.execute(
-                "SELECT id, at, account, control, instance, old, new, outcome, reason, reported FROM changes"
-                " WHERE id < ? ORDER BY id DESC LIMIT ?",
+                "SELECT id, at, account, control, instance, old, new, outcome, reason, reported, automatic"
+                " FROM changes WHERE id < ? ORDER BY id DESC LIMIT ?",
                 (before if before is not None else 2**63 - 1, limit)).fetchall()
         return [Change(at=row[1], account=row[2], control=row[3], instance=row[4], old=_unjson(row[5]),
-                       new=_unjson(row[6]), outcome=row[7], reason=row[8], reported=_unjson(row[9]), id=row[0])
+                       new=_unjson(row[6]), outcome=row[7], reason=row[8], reported=_unjson(row[9]),
+                       automatic=bool(row[10]), id=row[0])
                 for row in rows]
 
     def ceiling(self, control: str) -> float | None:
@@ -491,6 +504,23 @@ class Accounts:
             else:
                 self._db.execute("INSERT INTO ceilings (control, value) VALUES (?, ?)"
                                  " ON CONFLICT (control) DO UPDATE SET value = excluded.value", (control, value))
+
+    # What the server keeps for itself
+
+    def kept(self, name: str) -> Any:
+        """The value kept as name, or None if there is none."""
+        with self._lock:
+            row = self._db.execute("SELECT value FROM kept WHERE name = ?", (name,)).fetchone()
+        return None if row is None else json.loads(row[0])
+
+    def keep(self, name: str, value: Any) -> None:
+        """Keeps value as name, or forgets name for None."""
+        with self._lock, self._transaction():
+            if value is None:
+                self._db.execute("DELETE FROM kept WHERE name = ?", (name,))
+            else:
+                self._db.execute("INSERT INTO kept (name, value) VALUES (?, ?)"
+                                 " ON CONFLICT (name) DO UPDATE SET value = excluded.value", (name, json.dumps(value)))
 
     # Inside
 

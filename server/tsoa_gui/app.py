@@ -14,7 +14,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import controls, signin
+from . import controls, signin, weather as weather_alerts
 from .accounts import Accounts
 from .controls import CONTROLS, Control
 from .events import StreamLimit, busy_event, model_events
@@ -22,6 +22,7 @@ from .feed import Feed
 from .headers import SecurityHeaders
 from .model import System
 from .venus import Device
+from .weather import WeatherAlerts
 
 log = logging.getLogger(__name__)
 
@@ -39,7 +40,7 @@ CLIENT_PAGES = ("/login", "/account")
 def create_app(client_dir: Path | None = None, feed: Feed | None = None, jobs: Sequence[Job] = (),
                stopping: Callable[[], bool] = lambda: False, streams: StreamLimit | None = None,
                version: str | None = None, accounts: Accounts | None = None, device: Device | None = None,
-               controls_offered: Sequence[Control] = CONTROLS) -> FastAPI:
+               controls_offered: Sequence[Control] = CONTROLS, weather: WeatherAlerts | None = None) -> FastAPI:
     """The app, serving the model from feed, which the jobs keep current while it runs.
 
     Its event streams end once stopping() is true, which the server running it
@@ -47,6 +48,8 @@ def create_app(client_dir: Path | None = None, feed: Feed | None = None, jobs: S
     version is the release's, and None on a development run. Without
     accounts, they are kept in memory and gone when the app stops. Changes are
     written to device, which a job keeps connected; without one, nothing can be changed.
+    With weather, an admin can have weather alerts raise the charge ceiling,
+    which one of the jobs watches for.
     """
     feed = feed if feed is not None else Feed()
     accounts = accounts if accounts is not None else Accounts()
@@ -110,7 +113,9 @@ def create_app(client_dir: Path | None = None, feed: Feed | None = None, jobs: S
             yield event
 
     app.include_router(signin.router(accounts))
-    app.include_router(controls.router(accounts, device, controls_offered))
+    app.include_router(controls.router(accounts, device, controls_offered, weather))
+    if weather is not None:
+        app.include_router(weather_alerts.router(accounts, weather))
 
     # Mounted last: a mount at the root would otherwise answer for /api too.
     if client_dir is not None and (client_dir / "index.html").is_file():

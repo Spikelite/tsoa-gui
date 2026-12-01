@@ -26,7 +26,7 @@ export function highest(state: ControlState, admin: boolean): number {
 export interface Controls {
   states: ControlState[];
   admin: boolean;
-  set: (name: string, value: number) => Promise<ChangeResult>;
+  set: (name: string, value: number, endRaise?: boolean) => Promise<ChangeResult>;
   setCeiling: (name: string, value: number | null) => Promise<ControlState>;
 }
 
@@ -70,9 +70,9 @@ export function useControlsFor(session: SessionState | null): Controls | null {
     };
   }, [allowed, csrf, asked, refresh]);
 
-  const set = useCallback(async (name: string, value: number) => {
+  const set = useCallback(async (name: string, value: number, endRaise = false) => {
     try {
-      return await setControl(csrf ?? "", name, value);
+      return await setControl(csrf ?? "", name, value, endRaise);
     } finally {
       refresh();
     }

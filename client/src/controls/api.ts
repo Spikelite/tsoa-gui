@@ -25,8 +25,10 @@ export interface ChangeResult {
 
 export const getControls = (csrf: string) => call<ControlState[]>("GET", "/controls", csrf);
 
-export const setControl = (csrf: string, name: string, value: number) =>
-  call<ChangeResult>("POST", `/controls/${encodeURIComponent(name)}`, csrf, { value });
+/** endRaise says to end a weather alert's hold on the charge limit, which a change to it otherwise meets. */
+export const setControl = (csrf: string, name: string, value: number, endRaise = false) =>
+  call<ChangeResult>("POST", `/controls/${encodeURIComponent(name)}`, csrf,
+    endRaise ? { value, end_raise: true } : { value });
 
 export const setCeiling = (csrf: string, name: string, value: number | null) =>
   call<ControlState>("PUT", `/controls/${encodeURIComponent(name)}/ceiling`, csrf, { value });

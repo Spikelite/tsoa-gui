@@ -19,10 +19,10 @@ export function useChange(name: string, controls: Controls, kind: Kind) {
   const clear = useCallback(() => setStatus({ kind: "idle" }), []);
   const { format, step } = kind;
 
-  const set = useCallback(async (value: number): Promise<number | null> => {
+  const set = useCallback(async (value: number, endRaise = false): Promise<number | null> => {
     setStatus({ kind: "pending", value });
     try {
-      const result = await controls.set(name, value);
+      const result = await controls.set(name, value, endRaise);
       if (result.outcome === "unconfirmed") {
         setStatus({ kind: "done", tone: "unsure", text: `Sent ${format(value)}. The device has not confirmed it yet.` });
         return null;

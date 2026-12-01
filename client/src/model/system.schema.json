@@ -427,6 +427,18 @@
           "default": null,
           "description": "The state of charge charging starts again at, once it has stopped at the ceiling."
         },
+        "charge_raise": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChargeRaise"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where tsoa-gui holds the charge ceiling at full for a weather alert: why, and what it goes back to."
+        },
         "time_left": {
           "anyOf": [
             {
@@ -788,6 +800,7 @@
         "cut_off_soc_percent",
         "charge_ceiling_percent",
         "charge_resume_percent",
+        "charge_raise",
         "time_left",
         "activity",
         "max_charge_voltage_v",
@@ -1071,6 +1084,42 @@
         "balancing"
       ],
       "title": "Cell",
+      "type": "object"
+    },
+    "ChargeRaise": {
+      "additionalProperties": false,
+      "description": "The charge ceiling, raised to full by tsoa-gui while a weather alert that could cut the supply is in force.",
+      "properties": {
+        "alerts": {
+          "description": "The alerts holding it raised, by the weather service's names for them, such as Wind Advisory. Empty once they have cleared, while it waits to go back.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "returns_to_percent": {
+          "description": "The ceiling it goes back to once the alerts have cleared.",
+          "type": "number"
+        },
+        "returns_in_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Time until it goes back, to the next minute, once the alerts have cleared. None while an alert is in force."
+        }
+      },
+      "required": [
+        "alerts",
+        "returns_to_percent",
+        "returns_in_s"
+      ],
+      "title": "ChargeRaise",
       "type": "object"
     },
     "ChargerState": {
