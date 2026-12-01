@@ -92,6 +92,7 @@ def main(argv: list[str] | None = None) -> None:
     from .app import create_app
     from .feed import Feed
     from .time_left import TimeLeftEstimator
+    from .weather import WeatherAlerts
 
     if args.mock:
         device = mock.device()
@@ -102,9 +103,12 @@ def main(argv: list[str] | None = None) -> None:
     # The app's event streams end once the server, made below, starts to stop.
     server: uvicorn.Server | None = None
     accounts = Accounts(args.data_dir / "accounts.db", args.data_dir / "setup-code") if args.data_dir else Accounts()
-    app = create_app(args.client, feed=Feed(prepare=TimeLeftEstimator(args.cut_off_soc).apply), jobs=jobs,
-                     stopping=lambda: server is not None and server.should_exit, version=release_version(args),
-                     accounts=accounts, device=device)
+    version = release_version(args)
+    weather = WeatherAlerts(accounts, device, version)
+    estimator = TimeLeftEstimator(args.cut_off_soc)
+    app = create_app(args.client, feed=Feed(prepare=lambda model: weather.apply(estimator.apply(model))),
+                     jobs=[*jobs, weather.run], stopping=lambda: server is not None and server.should_exit,
+                     version=version, accounts=accounts, device=device, weather=weather)
     config = server_config(app, args)
     config.load()  # reads the TLS key, which only root can
     drop_privileges(args.run_as)

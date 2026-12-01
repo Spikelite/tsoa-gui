@@ -297,7 +297,7 @@ def test_only_an_admin_reads_the_changes_newest_first_a_page_at_a_time(accounts:
     assert [change["new"] for change in rest] == [3.0, 2.0, 1.0]
 
 
-@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize("version", [1, 2, 3])
 def test_the_changes_and_ceilings_are_kept_across_a_restart_and_added_to_an_older_database(
         tmp_path: Path, version: int):
     db = sqlite3.connect(tmp_path / "accounts.db", isolation_level=None)

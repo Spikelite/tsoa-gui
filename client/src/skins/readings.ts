@@ -16,7 +16,11 @@ export type Measured = {
   label: string; value: number | null; format: f.Format; always?: boolean; control?: string; glance?: boolean;
   /** For a setting, what to say about a value someone is about to set, where there is something to say. */
   note?: (value: number) => string | null;
+  /** For a setting, what to ask before setting a value that ends something, such as a weather alert's hold. */
+  confirm?: (value: number) => Confirm | null;
 };
+/** A question put before a change, with the words of its two answers: go ahead, or leave things as they are. */
+export type Confirm = { question: string; go: string; keep: string };
 /** A reading that is a word rather than a number, left out where the system does not report it. */
 export type Worded = {
   label: string;

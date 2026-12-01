@@ -70,6 +70,17 @@
 .control-ceiling { padding-top: 0.6em; border-top: 1px solid var(--panel-border); }
 .control-ceiling .control-note { flex-basis: 100%; }
 .control-note { opacity: 0.8; }
+
+/* A question before a change that ends something, with its two answers. */
+.control-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4em;
+  padding: 0.6em;
+  border-left: 0.25em solid var(--status-attention);
+}
+
+.control-confirm p { flex-basis: 100%; }
 .control-status:empty { display: none; }
 .control-failed { color: var(--status-fault); }
 .control-close { justify-self: start; }

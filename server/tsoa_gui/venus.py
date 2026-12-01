@@ -245,6 +245,16 @@ CHARGE_CEILING = "Settings/ChargeCeiling/Soc"
 CHARGE_RESUME = "Settings/ChargeCeiling/ResumeSoc"
 
 
+def gps_position(r: Readings) -> tuple[float, float] | None:
+    """Where the device is, from the first GPS with a fix, as on a boat or a vehicle."""
+    for instance in r.instances("gps"):
+        latitude = r.number("gps", instance, "Position/Latitude")
+        longitude = r.number("gps", instance, "Position/Longitude")
+        if r.get("gps", instance, "Fix") == 1 and latitude is not None and longitude is not None:
+            return latitude, longitude
+    return None
+
+
 def vebus_instance(r: Readings) -> int | None:
     instance = r.get("system", 0, "VebusInstance")
     return instance if isinstance(instance, int) and not isinstance(instance, bool) else None

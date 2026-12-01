@@ -24,8 +24,8 @@ export function ReadingValue({ reading }: { reading: Measured }) {
         {value}
       </button>
       {open && (
-        <LimitPanel label={reading.label} note={reading.note} state={control.state} controls={control.controls}
-          onClose={() => setOpen(false)} />
+        <LimitPanel label={reading.label} note={reading.note} confirm={reading.confirm} state={control.state}
+          controls={control.controls} onClose={() => setOpen(false)} />
       )}
     </>
   );

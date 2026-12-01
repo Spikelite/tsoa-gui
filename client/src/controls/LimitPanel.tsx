@@ -1,6 +1,7 @@
 import { useId, useState, type FormEvent } from "react";
 
 import { Refused } from "../account/api";
+import type { Confirm } from "../skins/readings";
 import type { ControlState } from "./api";
 import { useChange } from "./change";
 import { highest, type Controls } from "./controls";
@@ -8,10 +9,13 @@ import { describe, onStep, type Ceiling, type Kind } from "./kinds";
 
 // A setting's panel: the presets, which fill in the setting without sending
 // it, and a finer setting, the change shown as pending until the device
-// reports on it, and for an admin the highest it may be set to, where it has one.
+// reports on it, and for an admin the highest it may be set to, where it has
+// one. A change that ends something, such as a weather alert's hold, is asked
+// about first.
 export function LimitPanel(props: {
   label: string;
   note?: (value: number) => string | null;
+  confirm?: (value: number) => Confirm | null;
   state: ControlState;
   controls: Controls;
   onClose: () => void;
@@ -24,6 +28,8 @@ export function LimitPanel(props: {
   const [typed, setTyped] = useState(String(state.value));
   const { status, set, clear } = useChange(state.name, controls, kind);
   const [typo, setTypo] = useState(false);
+  const [asking, setAsking] = useState<(Confirm & { value: number }) | null>(null);
+  const [kept, setKept] = useState(false);
   const pending = status.kind === "pending";
   const remark = typed.trim() === "" ? null : props.note?.(Number(typed)) ?? null;
 
@@ -32,9 +38,18 @@ export function LimitPanel(props: {
     const value = Number(typed);
     const unreadable = typed.trim() === "" || !Number.isFinite(value);
     setTypo(unreadable);
-    if (!unreadable) {
-      void set(onStep(value, kind.step));
+    setKept(false);
+    if (unreadable) {
+      return;
     }
+    const stepped = onStep(value, kind.step);
+    const question = props.confirm?.(stepped) ?? null;
+    if (question !== null) {
+      setAsking({ ...question, value: stepped });
+      clear();
+      return;
+    }
+    void set(stepped);
   }
 
   return (
@@ -62,8 +77,21 @@ export function LimitPanel(props: {
               <input type="number" inputMode={kind.step < 1 ? "decimal" : "numeric"} step={kind.step} min={low} max={top}
                 value={typed} disabled={pending} onChange={(event) => setTyped(event.target.value)} />
             </label>
-            <button type="submit" disabled={pending}>Set</button>
+            <button type="submit" disabled={pending || asking !== null}>Set</button>
           </form>
+          {asking !== null && (
+            <div className="control-confirm" role="group" aria-label={`Before setting ${kind.format(asking.value)}`}>
+              <p>{asking.question}</p>
+              <button type="button" onClick={() => {
+                setAsking(null);
+                void set(asking.value, true);
+              }}>{asking.go}</button>
+              <button type="button" onClick={() => {
+                setAsking(null);
+                setKept(true);
+              }}>{asking.keep}</button>
+            </div>
+          )}
           {ceiling !== null && state.ceiling === null && !controls.admin && (
             <p className="control-note">{ceiling.lowerOnly}</p>
           )}
@@ -72,7 +100,7 @@ export function LimitPanel(props: {
       )}
       <p className={`control-status${typo || (status.kind === "done" && status.tone === "failed") ? " control-failed" : ""}`}
         role="status">
-        {typo ? kind.typo : status.kind === "pending" ? `Setting ${kind.format(status.value)}.`
+        {typo ? kind.typo : kept ? "Not changed." : status.kind === "pending" ? `Setting ${kind.format(status.value)}.`
           : status.kind === "done" ? status.text : ""}
       </p>
       {controls.admin && ceiling !== null && <CeilingForm state={state} controls={controls} kind={kind} ceiling={ceiling} />}

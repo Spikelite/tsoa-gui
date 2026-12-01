@@ -377,6 +377,10 @@ export interface Battery {
    */
   charge_resume_percent: number | null;
   /**
+   * Where tsoa-gui holds the charge ceiling at full for a weather alert: why, and what it goes back to.
+   */
+  charge_raise: ChargeRaise | null;
+  /**
    * Time to empty or to full. None while idle, or where the battery's capacity is not known.
    */
   time_left: TimeLeft | null;
@@ -479,6 +483,26 @@ export interface Battery {
   manufacturer: string | null;
   firmware_version: string | null;
   history: BatteryHistory | null;
+}
+/**
+ * The charge ceiling, raised to full by tsoa-gui while a weather alert that could cut the supply is in force.
+ *
+ * This interface was referenced by `System`'s JSON-Schema
+ * via the `definition` "ChargeRaise".
+ */
+export interface ChargeRaise {
+  /**
+   * The alerts holding it raised, by the weather service's names for them, such as Wind Advisory. Empty once they have cleared, while it waits to go back.
+   */
+  alerts: string[];
+  /**
+   * The ceiling it goes back to once the alerts have cleared.
+   */
+  returns_to_percent: number;
+  /**
+   * Time until it goes back, to the next minute, once the alerts have cleared. None while an alert is in force.
+   */
+  returns_in_s: number | null;
 }
 /**
  * How long the battery's present direction lasts, at the current it has averaged lately.

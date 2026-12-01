@@ -6,13 +6,14 @@ import {
 } from "./api";
 import { AccountFrame, Field, Problem } from "./parts";
 import { PASSWORD_MIN, useSession, waitingWords } from "./session";
+import { WeatherAlerts } from "./WeatherAlerts";
 
 const roleName = (role: Role) => ROLES.find((option) => option.id === role)?.name ?? role;
 
 const why = (error: unknown) => (error instanceof Refused ? error.message : String(error));
 
 // The signed-in account, at /account: its password, signing out, and, for an
-// admin, every account on the server.
+// admin, every account on the server and the weather alert settings.
 export function AccountPage({ go = (address: string) => window.location.assign(address) }: {
   go?: (address: string) => void;
 }) {
@@ -37,6 +38,7 @@ export function AccountPage({ go = (address: string) => window.location.assign(a
       </p>
       <OwnPassword csrf={csrf} />
       {account.role === "admin" && <Accounts session={session} />}
+      {account.role === "admin" && <WeatherAlerts csrf={csrf} />}
       <section className="account-section">
         <button type="button" onClick={() => void signOut(csrf).finally(() => go("/"))}>Sign out</button>
       </section>

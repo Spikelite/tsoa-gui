@@ -349,6 +349,7 @@ button.fof-elbow-top:focus-visible { outline: 2px solid var(--fof-ink); outline-
 
 .fof-limit-presets { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.3em; }
 .fof-limit-presets .fof-key { padding: 0; }
+.fof-limit-answers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .fof-limit-remove { align-self: flex-start; padding: 0 2em; }
 
 .fof-limit-nudges { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.3em; }

@@ -216,6 +216,18 @@ class TimeLeft(_Model):
                     "rough and moves often.")
 
 
+class ChargeRaise(_Model):
+    """The charge ceiling, raised to full by tsoa-gui while a weather alert that could cut the supply is in force."""
+
+    alerts: list[str] = Field(
+        description="The alerts holding it raised, by the weather service's names for them, such as Wind Advisory. "
+                    "Empty once they have cleared, while it waits to go back.")
+    returns_to_percent: float = Field(description="The ceiling it goes back to once the alerts have cleared.")
+    returns_in_s: float | None = Field(
+        None, description="Time until it goes back, to the next minute, once the alerts have cleared. None while "
+                          "an alert is in force.")
+
+
 class Battery(Part):
     soc_percent: float | None = Field(None, description="State of charge.")
     voltage_v: float | None = None
@@ -230,6 +242,9 @@ class Battery(Part):
                           "Venus's settings.")
     charge_resume_percent: float | None = Field(
         None, description="The state of charge charging starts again at, once it has stopped at the ceiling.")
+    charge_raise: ChargeRaise | None = Field(
+        None, description="Where tsoa-gui holds the charge ceiling at full for a weather alert: why, and what it "
+                          "goes back to.")
     time_left: TimeLeft | None = Field(
         None, description="Time to empty or to full. None while idle, or where the battery's capacity is not "
                           "known.")

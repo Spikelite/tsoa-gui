@@ -356,6 +356,47 @@ test("Sci-Fi FOF's charge limit opens the same screen, in whole percentages, and
   }
 });
 
+test("Sci-Fi FOF's question before ending a weather alert's hold fits, with answers a finger can hit", async ({ page }) => {
+  // Invented: a charge limit held at full for a weather alert, going back to 80% after.
+  const held = { ...system, battery: { ...system.battery!, charge_ceiling_percent: 100,
+    charge_raise: { alerts: ["Winter Storm Warning", "High Wind Warning"], returns_to_percent: 80, returns_in_s: null } } };
+  await heldStream(page, [held, 0]);
+  await page.route("**/api/session", (route) => route.fulfill({
+    json: { account: { name: "owner", role: "admin" }, setup_needed: false, csrf: "token" },
+  }));
+  await page.route("**/api/controls", (route) => route.fulfill({
+    json: [{ name: "charge-ceiling", value: 100, adjustable: true, low: 65, high: 100, ceiling: 95 }],
+  }));
+  for (const [width, height] of [[800, 480], [1366, 768], [1920, 1080], [3840, 2160]]) {
+    await page.setViewportSize({ width: width!, height: height! });
+    await page.goto("/?skin=sci-fi-fof&part=battery");
+    if (height! < 610) {
+      await page.getByRole("button", { name: "Controls", exact: true }).click();
+    }
+    await page.locator(".fof-deck-control").first().click();
+    await page.getByRole("button", { name: "85%" }).click();
+    await page.getByRole("button", { name: "Set 85%" }).click();
+    const answers = page.getByRole("group", { name: "Before setting 85%" });
+    await expect(answers).toBeVisible();
+    const measured = await page.evaluate(() => {
+      const well = document.querySelector(".fof-well")!;
+      const note = document.querySelector<HTMLElement>(".fof-limit-note")!;
+      const keys = [...document.querySelectorAll(".fof-limit-answers button")].map((key) => key.getBoundingClientRect());
+      const hit = keys.every((key) => document.elementFromPoint(key.x + key.width / 2, key.y + key.height / 2)
+        ?.closest(".fof-limit-answers") !== null);
+      return {
+        over: well.scrollHeight - well.clientHeight,
+        noteOver: note.scrollWidth - note.clientWidth,
+        answers: keys.length,
+        hit,
+        smallest: Math.min(...keys.flatMap((key) => [key.width, key.height])),
+      };
+    });
+    expect(measured, `${width} x ${height}`).toEqual({ over: 0, noteOver: 0, answers: 2, hit: true, smallest: expect.any(Number) });
+    expect(measured.smallest, `${width} x ${height}`).toBeGreaterThanOrEqual(44);
+  }
+});
+
 test("Sci-Fi FOF's pill on a reading that can be changed stands taller than its row, which keeps its height", async ({ page }) => {
   await heldStream(page, [system, 0]);
   await page.route("**/api/session", (route) => route.fulfill({
