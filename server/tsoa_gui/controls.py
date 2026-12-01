@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 
 from .accounts import Account, Accounts, Change, Outcome, Role, Session
 from .signin import requires
-from .venus import Bounds, Device, NotConnected, Readings, vebus_instance
+from .venus import CHARGE_CEILING, CHARGE_RESUME, Bounds, Device, NotConnected, Readings, vebus_instance
 
 # Venus usually reports a new value within a second or two; a busy device can take longer.
 CONFIRM_WITHIN_S = 10.0
@@ -52,6 +52,8 @@ class Control:
     # highest, which then has to be known. Until an admin has, only an admin
     # may raise it.
     ceiling: bool = False
+    # Whether it takes whole numbers only, which are then written as such.
+    whole: bool = False
 
     def refusal(self, readings: Readings, instance: int | None, value: float) -> tuple[int, str] | None:
         """Why value cannot be written by what the device reports, with the status that says so, or None."""
@@ -64,7 +66,12 @@ class Control:
             return 409, "The device does not report the highest value this setting takes."
         if (low is not None and value < low) or (high is not None and value > high):
             return 400, f"The device accepts {_range(low, high)}."
+        if self.whole and not value.is_integer():
+            return 400, "This takes a whole number."
         return None
+
+    def written(self, value: float) -> float | int:
+        return int(value) if self.whole else value
 
 
 def _input_current_limit(n: int) -> Control:
@@ -83,9 +90,26 @@ def _input_current_limit(n: int) -> Control:
                    role=Role.OPERATOR, instance=vebus_instance, adjustable=adjustable, bounds=bounds, ceiling=True)
 
 
+def _charge_setting(name: str, path: str, role: Role, ceiling: bool) -> Control:
+    # Venus keeps every setting in one service, at instance 0, with the lowest
+    # and highest the service on the device registered it with.
+    def bounds(readings: Readings, instance: int) -> Bounds:
+        return readings.bounds_of("settings", instance, path)
+
+    return Control(name=name, service="settings", path=path, role=role, instance=lambda readings: 0, bounds=bounds,
+                   ceiling=ceiling, whole=True)
+
+
 # The controls the interface offers. Each names its device path, the role it
-# needs and how its value is checked, so adding one is a short entry.
-CONTROLS: tuple[Control, ...] = (_input_current_limit(1), _input_current_limit(2))
+# needs and how its value is checked, so adding one is a short entry. The
+# charge ceiling is an operator's to change below a highest an admin sets, and
+# where charging starts again is an admin's alone.
+CONTROLS: tuple[Control, ...] = (
+    _input_current_limit(1),
+    _input_current_limit(2),
+    _charge_setting("charge-ceiling", CHARGE_CEILING, Role.OPERATOR, ceiling=True),
+    _charge_setting("charge-resume", CHARGE_RESUME, Role.ADMIN, ceiling=False),
+)
 
 
 def _range(low: float | None, high: float | None) -> str:
@@ -152,9 +176,11 @@ def router(accounts: Accounts, device: Device, controls: Sequence[Control] = CON
                             low=low, high=high, ceiling=accounts.ceiling(control.name) if control.ceiling else None)
 
     @api.get("/controls")
-    def offered(_: Viewer) -> list[ControlState]:
-        """The controls the device has now, as it reports them."""
-        return [current for control in controls if (current := state(control)) is not None]
+    def offered(current: Viewer) -> list[ControlState]:
+        """The controls the device has now that the account may change, as the device reports them."""
+        _, account = current
+        return [state_ for control in controls
+                if account.may(control.role) and (state_ := state(control)) is not None]
 
     @api.post("/controls/{name}")
     async def change(name: str, form: NewValue, current: Viewer) -> ChangeOut:
@@ -193,7 +219,7 @@ def router(accounts: Accounts, device: Device, controls: Sequence[Control] = CON
             return await record("confirmed")
         updates = readings.updates.get(key, 0)
         try:
-            await device.write(control.service, instance, control.path, form.value)
+            await device.write(control.service, instance, control.path, control.written(form.value))
         except NotConnected:
             await refuse(503, "The device cannot be reached. Try again in a moment.")
         reported = await device.reports(key, after=updates, within=CONFIRM_WITHIN_S)

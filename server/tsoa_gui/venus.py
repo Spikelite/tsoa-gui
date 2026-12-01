@@ -239,6 +239,12 @@ def _input_of(r: Readings, kinds: tuple[str, ...]) -> Literal[1, 2] | None:
 ACTIVE_INPUTS: dict[object, Literal[1, 2]] = {0: 1, 1: 2}
 
 
+# Where a service on the device keeps the state of charge it stops charging at,
+# and the one it starts again at. Venus has no setting of its own for either.
+CHARGE_CEILING = "Settings/ChargeCeiling/Soc"
+CHARGE_RESUME = "Settings/ChargeCeiling/ResumeSoc"
+
+
 def vebus_instance(r: Readings) -> int | None:
     instance = r.get("system", 0, "VebusInstance")
     return instance if isinstance(instance, int) and not isinstance(instance, bool) else None
@@ -479,6 +485,8 @@ def _battery(r: Readings) -> Battery | None:
         power_w=r.number("system", 0, "Dc/Battery/Power"),
         temperature_c=_first(r.number("system", 0, "Dc/Battery/Temperature"), detail("Dc/0/Temperature")),
         cut_off_soc_percent=_ess_minimum_soc(r),
+        charge_ceiling_percent=r.number("settings", 0, CHARGE_CEILING),
+        charge_resume_percent=r.number("settings", 0, CHARGE_RESUME),
         activity=activity,
         max_charge_voltage_v=detail("Info/MaxChargeVoltage"),
         max_charge_current_a=detail("Info/MaxChargeCurrent"),

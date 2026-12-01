@@ -5,6 +5,7 @@ import type {
 } from "../model/system";
 import { batteryState, generatorState, gridState, inverterState, MODES, partTitle, solarState } from "./describe";
 import * as f from "./format";
+import { CHARGE_CEILING, CHARGE_RESUME } from "../controls/kinds";
 import { dcLoadsState, inputName, timeLeftReadings, type Measured, type Reading } from "./readings";
 
 // What a part's own page shows, shared by every skin as readings.ts is for
@@ -84,6 +85,8 @@ export function batteryGroups(battery: Battery): DetailGroup[] {
         { label: "Health", value: battery.health_percent, format: f.percent },
         ...timeLeftReadings(battery),
         { label: "Cut-off", value: battery.cut_off_soc_percent, format: f.percent },
+        { label: "Charge limit", value: battery.charge_ceiling_percent, format: f.percent, control: CHARGE_CEILING },
+        { label: "Recharge point", value: battery.charge_resume_percent, format: f.percent, control: CHARGE_RESUME },
       ],
     },
     {
@@ -211,6 +214,19 @@ export function controlsGroup(
     return control === undefined ? [] : [
       { label: `${inputName(input, model)} limit`, value: control.value, format: f.amps, control: control.name },
     ];
+  });
+  return readings.length > 0 ? { title: "Controls", readings } : null;
+}
+
+/**
+ * Where charging stops and where it starts again, for an account that may
+ * change them, at the head of the battery's page. A service on the device
+ * does the charging; these are its settings.
+ */
+export function batteryControlsGroup(controls: { name: string; value: number }[]): { title: string; readings: Measured[] } | null {
+  const readings = ([[CHARGE_CEILING, "Charge limit"], [CHARGE_RESUME, "Recharge point"]] as const).flatMap(([name, label]): Measured[] => {
+    const control = controls.find((candidate) => candidate.name === name);
+    return control === undefined ? [] : [{ label, value: control.value, format: f.percent, control: name }];
   });
   return readings.length > 0 ? { title: "Controls", readings } : null;
 }

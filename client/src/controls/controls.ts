@@ -13,14 +13,9 @@ const RANK: Record<Role, number> = { viewer: 0, operator: 1, admin: 2 };
 // asked for again this often while someone who may change them is signed in.
 export const REFRESH_MS = 5000;
 
-// Breaker sizes to pick with one tap, every 5 A, of which those the limit may
-// be set to are offered. Anything else is typed, to a tenth of an amp.
-export const PRESETS_A = [10, 15, 20, 25, 30, 35, 40, 45, 50];
-export const STEP_A = 0.1;
-
-/** The highest the signed-in account may set a limit to now. */
+/** The highest the signed-in account may set a control to now. */
 export function highest(state: ControlState, admin: boolean): number {
-  // Until an admin sets the breaker size, only an admin may raise the limit.
+  // Until an admin sets its highest, such as an input's breaker size, only an admin may raise it.
   const top = state.ceiling ?? (admin ? state.high : state.value) ?? state.value;
   return state.high === null ? top : Math.min(top, state.high);
 }

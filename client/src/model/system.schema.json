@@ -403,6 +403,30 @@
           "default": null,
           "description": "The state of charge at which the system cuts its AC loads to protect the battery: ESS's minimum where the device has one, otherwise tsoa-gui's own setting."
         },
+        "charge_ceiling_percent": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The state of charge charging stops at, where a service on the device keeps one in Venus's settings."
+        },
+        "charge_resume_percent": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The state of charge charging starts again at, once it has stopped at the ceiling."
+        },
         "time_left": {
           "anyOf": [
             {
@@ -762,6 +786,8 @@
         "power_w",
         "temperature_c",
         "cut_off_soc_percent",
+        "charge_ceiling_percent",
+        "charge_resume_percent",
         "time_left",
         "activity",
         "max_charge_voltage_v",

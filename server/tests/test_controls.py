@@ -17,18 +17,24 @@ PASSWORD = "correct horse"
 LIMIT = ("vebus", 276, "Ac/In/1/CurrentLimit")
 ADJUSTABLE = ("vebus", 276, "Ac/In/1/CurrentLimitIsAdjustable")
 HIGHEST = 60.0
+# Invented settings of a charge service on the device, as it registered them.
+CEILING = ("settings", 0, "Settings/ChargeCeiling/Soc")
+RESUME = ("settings", 0, "Settings/ChargeCeiling/ResumeSoc")
 
 
 class FakeDevice(Device):
     """A device that takes each write and reports the value back a little later, raised to its own lowest."""
 
-    def __init__(self, confirms: bool = True, lowest: float = 0.0) -> None:
+    def __init__(self, confirms: bool = True, lowest: float = 0.0, charge: bool = False) -> None:
         super().__init__()
         self.written: list[tuple[str, str]] = []
         self.readings.update(("system", 0, "VebusInstance"), 276)
         self.readings.update(LIMIT, 16.0, (None, HIGHEST))
         self.readings.update(ADJUSTABLE, 1)
         self.readings.update(("vebus", 276, "Ac/In/2/CurrentLimit"), None)
+        if charge:
+            self.readings.update(CEILING, 85, (65, 100))
+            self.readings.update(RESUME, 60, (25, 95))
 
         async def send(where: str, payload: str) -> None:
             self.written.append((where, payload))
@@ -36,7 +42,8 @@ class FakeDevice(Device):
                 service, instance, path = where.split("/", 2)
                 key = (service, int(instance), path)
                 value = max(lowest, json.loads(payload)["value"])
-                asyncio.get_running_loop().call_later(0.05, self.readings.update, key, value, (None, HIGHEST))
+                bounds = self.readings.bounds.get(key, (None, None))
+                asyncio.get_running_loop().call_later(0.05, self.readings.update, key, value, bounds)
 
         self.attach(send)
 
@@ -214,15 +221,61 @@ def test_nobody_sets_the_limit_above_the_ceiling_an_admin_set(accounts: Accounts
     assert ceilings == [("owner", 30.0, None), ("owner", None, 30.0)]
 
 
-def test_a_signed_in_account_sees_the_controls_the_device_has(accounts: Accounts):
-    client = client_for(accounts, FakeDevice())
+def test_an_account_sees_the_controls_the_device_has_that_it_may_change(accounts: Accounts):
+    client = client_for(accounts, FakeDevice(charge=True))
     assert client.get("/api/controls").status_code == 401
     owner = signed_in(client, "owner")
     set_ceiling(client, owner, 30)
+    names = lambda: [control["name"] for control in client.get("/api/controls").json()]  # noqa: E731
+    assert names() == ["input-1-current-limit", "charge-ceiling", "charge-resume"]
+    signed_in(client, "crew")
+    assert client.get("/api/controls").json() == [
+        {"name": "input-1-current-limit", "value": 16.0, "adjustable": True, "low": 0.0, "high": HIGHEST,
+         "ceiling": 30.0},
+        {"name": "charge-ceiling", "value": 85, "adjustable": True, "low": 65, "high": 100, "ceiling": None},
+    ]
     signed_in(client, "guest")
-    assert client.get("/api/controls").json() == [{"name": "input-1-current-limit", "value": 16.0,
-                                                   "adjustable": True, "low": 0.0, "high": HIGHEST,
-                                                   "ceiling": 30.0}]
+    assert names() == []
+
+
+def test_the_charge_controls_are_offered_only_where_the_device_keeps_them(accounts: Accounts):
+    client = client_for(accounts, FakeDevice())
+    signed_in(client, "owner")
+    assert [control["name"] for control in client.get("/api/controls").json()] == ["input-1-current-limit"]
+
+
+def set_charge(client: TestClient, csrf: str, name: str, value: object):
+    return client.post(f"/api/controls/{name}", json={"value": value}, headers={CSRF_HEADER: csrf})
+
+
+def test_an_operator_moves_the_charge_ceiling_within_the_highest_an_admin_set(accounts: Accounts):
+    client = client_for(accounts, FakeDevice(charge=True))
+    crew = signed_in(client, "crew")
+    assert set_charge(client, crew, "charge-ceiling", 90).status_code == 403
+    assert set_charge(client, crew, "charge-ceiling", 75).json()["outcome"] == "confirmed"
+    owner = signed_in(client, "owner")
+    response = client.put("/api/controls/charge-ceiling/ceiling", json={"value": 95}, headers={CSRF_HEADER: owner})
+    assert response.json()["ceiling"] == 95
+    crew = signed_in(client, "crew")
+    assert set_charge(client, crew, "charge-ceiling", 96).json()["detail"] == (
+        "An admin has set the highest this can be to 95.")
+    assert set_charge(client, crew, "charge-ceiling", 95).json()["outcome"] == "confirmed"
+
+
+def test_only_an_admin_moves_where_charging_starts_again(accounts: Accounts):
+    client = client_for(accounts, FakeDevice(charge=True))
+    assert set_charge(client, signed_in(client, "crew"), "charge-resume", 50).status_code == 403
+    assert set_charge(client, signed_in(client, "owner"), "charge-resume", 50).json()["outcome"] == "confirmed"
+
+
+def test_a_charge_setting_takes_whole_numbers_in_its_range_and_is_written_as_one(accounts: Accounts):
+    device = FakeDevice(charge=True)
+    client = client_for(accounts, device)
+    owner = signed_in(client, "owner")
+    assert set_charge(client, owner, "charge-ceiling", 90.5).json()["detail"] == "This takes a whole number."
+    assert set_charge(client, owner, "charge-ceiling", 60).json()["detail"] == "The device accepts 65 to 100."
+    assert set_charge(client, owner, "charge-ceiling", 90.0).json()["outcome"] == "confirmed"
+    assert device.written == [("settings/0/Settings/ChargeCeiling/Soc", '{"value": 90}')]
 
 
 def test_only_an_admin_reads_the_changes_newest_first_a_page_at_a_time(accounts: Accounts):

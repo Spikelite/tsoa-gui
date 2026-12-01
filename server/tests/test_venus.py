@@ -346,6 +346,15 @@ def test_solar_chargers_with_the_same_name_are_told_apart():
     assert [charger.name for charger in chargers] == ["SmartSolar 278", "SmartSolar 279", "West array"]
 
 
+def test_the_battery_takes_its_charge_ceiling_from_a_service_that_keeps_one_in_the_settings():
+    values = {**DEVICE, ("settings", 0, "Settings/ChargeCeiling/Soc"): 85,
+              ("settings", 0, "Settings/ChargeCeiling/ResumeSoc"): 60}
+    battery = build(readings(values), live=True).battery
+    assert (battery.charge_ceiling_percent, battery.charge_resume_percent) == (85, 60)
+    plain = build(readings(DEVICE), live=True).battery
+    assert (plain.charge_ceiling_percent, plain.charge_resume_percent) == (None, None)
+
+
 def test_an_installation_without_ac_load_meters_has_no_circuits():
     assert build(readings(DEVICE), live=True).ac_loads.circuits == []
 
