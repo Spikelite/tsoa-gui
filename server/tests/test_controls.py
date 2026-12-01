@@ -260,6 +260,9 @@ def test_an_operator_moves_the_charge_ceiling_within_the_highest_an_admin_set(ac
     assert set_charge(client, crew, "charge-ceiling", 96).json()["detail"] == (
         "An admin has set the highest this can be to 95.")
     assert set_charge(client, crew, "charge-ceiling", 95).json()["outcome"] == "confirmed"
+    # The highest is the operators': an admin goes past it, up to the device's own.
+    owner = signed_in(client, "owner")
+    assert set_charge(client, owner, "charge-ceiling", 98).json()["outcome"] == "confirmed"
 
 
 def test_only_an_admin_moves_where_charging_starts_again(accounts: Accounts):

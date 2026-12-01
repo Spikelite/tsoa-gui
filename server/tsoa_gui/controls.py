@@ -52,6 +52,9 @@ class Control:
     # highest, which then has to be known. Until an admin has, only an admin
     # may raise it.
     ceiling: bool = False
+    # Whether an admin may set it above that ceiling, which then binds the
+    # other roles alone. A breaker's size binds everyone.
+    admin_above_ceiling: bool = False
     # Whether it takes whole numbers only, which are then written as such.
     whole: bool = False
 
@@ -97,7 +100,7 @@ def _charge_setting(name: str, path: str, role: Role, ceiling: bool) -> Control:
         return readings.bounds_of("settings", instance, path)
 
     return Control(name=name, service="settings", path=path, role=role, instance=lambda readings: 0, bounds=bounds,
-                   ceiling=ceiling, whole=True)
+                   ceiling=ceiling, admin_above_ceiling=ceiling, whole=True)
 
 
 # The controls the interface offers. Each names its device path, the role it
@@ -210,7 +213,8 @@ def router(accounts: Accounts, device: Device, controls: Sequence[Control] = CON
         assert instance is not None and key is not None
         if control.ceiling:
             ceiling = await asyncio.to_thread(accounts.ceiling, control.name)
-            if ceiling is not None and form.value > ceiling:
+            bound = not (control.admin_above_ceiling and account.may(Role.ADMIN))
+            if ceiling is not None and bound and form.value > ceiling:
                 await refuse(400, f"An admin has set the highest this can be to {ceiling:g}.")
             if ceiling is None and not account.may(Role.ADMIN) and form.value > old:
                 await refuse(403, "Until an admin sets the highest this can be, it can only be lowered.")

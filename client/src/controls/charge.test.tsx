@@ -88,6 +88,25 @@ describe("the charge limit's panel in the minimal skin", () => {
     expect(sent.find((request) => request.method === "POST")).toMatchObject({ body: { value: 85 } });
   });
 
+  it("notes a charge limit at or below the recharge point, and offers an admin the device's highest", async () => {
+    fakeServer({ "GET /api/session": { body: session("operator") }, "GET /api/controls": { body: [limit({ ceiling: 95 })] } });
+    await batteryPage("minimal");
+    const [first] = await screen.findAllByRole("button", { description: "Change the Charge limit" });
+    fireEvent.click(first as HTMLElement);
+    const panel = screen.getByRole("group", { name: "Charge limit" });
+    fireEvent.change(within(panel).getByLabelText("Percent"), { target: { value: "65" } });
+    expect(within(panel).getByText("That is at or below the recharge point of 70%.")).toBeInTheDocument();
+  });
+
+  it("offers an admin the presets up to the device's highest, past the one set for operators", async () => {
+    fakeServer({ "GET /api/session": { body: session("admin") }, "GET /api/controls": { body: [limit({ ceiling: 95 }), recharge()] } });
+    await batteryPage("minimal");
+    const [first] = await screen.findAllByRole("button", { description: "Change the Charge limit" });
+    fireEvent.click(first as HTMLElement);
+    const panel = screen.getByRole("group", { name: "Charge limit" });
+    expect(within(within(panel).getByRole("group", { name: "Presets" })).getAllByRole("button").at(-1)).toHaveTextContent("100%");
+  });
+
   it("notes a recharge point at or above the charge limit", async () => {
     fakeServer({ "GET /api/session": { body: session("admin") }, "GET /api/controls": { body: [limit(), recharge()] } });
     await batteryPage("minimal");
@@ -183,6 +202,27 @@ describe("the charge settings' screen in Sci-Fi FOF", () => {
     fireEvent.click(button("+5 percent"));
     expect(note()).toHaveTextContent("That is at or above the charge limit of 90%.");
     expect(button("Set 90%")).toBeEnabled();
+  });
+
+  it("lets an admin set the charge limit past the highest set for operators, up to the device's own", async () => {
+    fakeServer({ "GET /api/session": { body: session("admin") }, "GET /api/controls": { body: [limit({ ceiling: 95 }), recharge()] } });
+    await open(/^Charge limit/);
+    fireEvent.click(button("Del"));
+    fireEvent.click(button("Del"));
+    fireEvent.click(button("9"));
+    fireEvent.click(button("8"));
+    expect(button("Set 98%")).toBeEnabled();
+  });
+
+  it("notes a charge limit at or below the recharge point to an operator, who cannot move that point", async () => {
+    fakeServer({ "GET /api/session": { body: session("operator") }, "GET /api/controls": { body: [limit({ ceiling: 95 })] } });
+    await open(/^Charge limit/);
+    fireEvent.click(button("Del"));
+    fireEvent.click(button("Del"));
+    fireEvent.click(button("6"));
+    fireEvent.click(button("5"));
+    expect(note()).toHaveTextContent("That is at or below the recharge point of 70%.");
+    expect(button("Set 65%")).toBeEnabled();
   });
 
   it("gives the recharge point no highest of its own, since only an admin sets it", async () => {

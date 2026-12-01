@@ -38,6 +38,8 @@ export interface Ceiling {
   newName: string;
   /** What the screen offers first when an admin sets one. */
   start: number;
+  /** Whether it binds admins too, or only the other roles. */
+  bindsAdmins: boolean;
 }
 
 export interface Described {
@@ -82,6 +84,7 @@ const BREAKER: Ceiling = {
   typo: "Type the breaker's size in amps.",
   newName: "New size",
   start: 30,
+  bindsAdmins: true,
 };
 
 const OPERATORS_HIGHEST: Ceiling = {
@@ -93,6 +96,7 @@ const OPERATORS_HIGHEST: Ceiling = {
   typo: "Type the highest as a whole number.",
   newName: "New highest",
   start: 100,
+  bindsAdmins: false,
 };
 
 export const CHARGE_CEILING = "charge-ceiling";
@@ -107,17 +111,6 @@ export function describe(name: string): Described {
     return { kind: percent([40, 50, 60, 65, 70, 75, 80, 85, 90]), noun: "setting", ceiling: null };
   }
   return { kind: AMPS, noun: "limit", ceiling: BREAKER };
-}
-
-/**
- * Why a recharge point needs a word, where it does: at or above the charge
- * limit it cannot work as one, and what happens then is up to the service on
- * the device, so the setting is allowed and only noted.
- */
-export function rechargeNote(name: string, value: number, states: { name: string; value: number }[]): string | null {
-  const limit = states.find((state) => state.name === CHARGE_CEILING)?.value;
-  return name === CHARGE_RESUME && limit !== undefined && value >= limit
-    ? `That is at or above the charge limit of ${limit}%.` : null;
 }
 
 // Divided rather than multiplied by a step, so that 0.3 is 0.3 and not a hair above it.

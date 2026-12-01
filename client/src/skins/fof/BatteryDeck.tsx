@@ -31,7 +31,7 @@ function rowsOf(cells: CellDetail[]): CellDetail[][] {
 export function BatteryDeck({ battery }: { battery: Battery }) {
   const cells = cellDetails(battery.cells, battery);
   const reach = Math.max(LEAST_REACH_V, ...cells.map((cell) => Math.abs(cell.offset_v ?? 0)));
-  const controls = batteryControlsGroup(useControls()?.states ?? []);
+  const controls = batteryControlsGroup(useControls()?.states ?? [], battery);
 
   return (
     <Deck part="battery" title="Battery" status={battery.status} state={batteryState(battery)}

@@ -85,8 +85,7 @@ export function batteryGroups(battery: Battery): DetailGroup[] {
         { label: "Health", value: battery.health_percent, format: f.percent },
         ...timeLeftReadings(battery),
         { label: "Cut-off", value: battery.cut_off_soc_percent, format: f.percent },
-        { label: "Charge limit", value: battery.charge_ceiling_percent, format: f.percent, control: CHARGE_CEILING },
-        { label: "Recharge point", value: battery.charge_resume_percent, format: f.percent, control: CHARGE_RESUME },
+        ...chargeSettings(battery, battery.charge_ceiling_percent, battery.charge_resume_percent),
       ],
     },
     {
@@ -219,15 +218,32 @@ export function controlsGroup(
 }
 
 /**
- * Where charging stops and where it starts again, for an account that may
- * change them, at the head of the battery's page. A service on the device
- * does the charging; these are its settings.
+ * Where charging stops and where it starts again. Each meeting the other
+ * cannot work as set, and what happens then is the service's own, so a value
+ * that does is allowed and noted, on either setting, since an operator can
+ * move only the charge limit.
  */
-export function batteryControlsGroup(controls: { name: string; value: number }[]): { title: string; readings: Measured[] } | null {
-  const readings = ([[CHARGE_CEILING, "Charge limit"], [CHARGE_RESUME, "Recharge point"]] as const).flatMap(([name, label]): Measured[] => {
-    const control = controls.find((candidate) => candidate.name === name);
-    return control === undefined ? [] : [{ label, value: control.value, format: f.percent, control: name }];
-  });
+function chargeSettings(battery: Battery, limit: number | null, recharge: number | null): Measured[] {
+  const meets = (words: string, other: number | null, reached: (value: number, other: number) => boolean) =>
+    (value: number) => (other !== null && reached(value, other) ? `That is ${words} of ${f.percent(other)}.` : null);
+  return [
+    { label: "Charge limit", value: limit, format: f.percent, control: CHARGE_CEILING,
+      note: meets("at or below the recharge point", battery.charge_resume_percent, (value, other) => value <= other) },
+    { label: "Recharge point", value: recharge, format: f.percent, control: CHARGE_RESUME,
+      note: meets("at or above the charge limit", battery.charge_ceiling_percent, (value, other) => value >= other) },
+  ];
+}
+
+/**
+ * The charge settings an account may change, at the head of the battery's
+ * page. A service on the device does the charging; these are its settings.
+ */
+export function batteryControlsGroup(controls: { name: string; value: number }[], battery: Battery): { title: string; readings: Measured[] } | null {
+  const value = (name: string) => controls.find((candidate) => candidate.name === name)?.value;
+  const limit = value(CHARGE_CEILING);
+  const recharge = value(CHARGE_RESUME);
+  const readings = chargeSettings(battery, limit ?? null, recharge ?? null)
+    .filter((reading) => (reading.control === CHARGE_CEILING ? limit : recharge) !== undefined);
   return readings.length > 0 ? { title: "Controls", readings } : null;
 }
 

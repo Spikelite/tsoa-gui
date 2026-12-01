@@ -4,12 +4,18 @@ import { Refused } from "../account/api";
 import type { ControlState } from "./api";
 import { useChange } from "./change";
 import { highest, type Controls } from "./controls";
-import { describe, onStep, rechargeNote, type Ceiling, type Kind } from "./kinds";
+import { describe, onStep, type Ceiling, type Kind } from "./kinds";
 
 // A setting's panel: the presets, which fill in the setting without sending
 // it, and a finer setting, the change shown as pending until the device
 // reports on it, and for an admin the highest it may be set to, where it has one.
-export function LimitPanel(props: { label: string; state: ControlState; controls: Controls; onClose: () => void }) {
+export function LimitPanel(props: {
+  label: string;
+  note?: (value: number) => string | null;
+  state: ControlState;
+  controls: Controls;
+  onClose: () => void;
+}) {
   const { state, controls } = props;
   const { kind, ceiling } = describe(state.name);
   const heading = useId();
@@ -19,7 +25,7 @@ export function LimitPanel(props: { label: string; state: ControlState; controls
   const { status, set, clear } = useChange(state.name, controls, kind);
   const [typo, setTypo] = useState(false);
   const pending = status.kind === "pending";
-  const recharge = rechargeNote(state.name, Number(typed), controls.states);
+  const remark = typed.trim() === "" ? null : props.note?.(Number(typed)) ?? null;
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -61,7 +67,7 @@ export function LimitPanel(props: { label: string; state: ControlState; controls
           {ceiling !== null && state.ceiling === null && !controls.admin && (
             <p className="control-note">{ceiling.lowerOnly}</p>
           )}
-          {recharge !== null && <p className="control-note">{recharge}</p>}
+          {remark !== null && <p className="control-note">{remark}</p>}
         </>
       )}
       <p className={`control-status${typo || (status.kind === "done" && status.tone === "failed") ? " control-failed" : ""}`}

@@ -4,7 +4,7 @@ import { Refused } from "../../account/api";
 import type { ControlState } from "../../controls/api";
 import { useChange } from "../../controls/change";
 import { highest, useControl, type Controls } from "../../controls/controls";
-import { CHARGE_CEILING, CHARGE_RESUME, describe, onStep, rechargeNote } from "../../controls/kinds";
+import { CHARGE_CEILING, CHARGE_RESUME, describe, onStep } from "../../controls/kinds";
 import type { System } from "../../model/system";
 import { inputOfLimit } from "../details";
 import * as f from "../format";
@@ -100,14 +100,16 @@ export function LimitScreen({ model, link, reading, onClose }: {
     }
   }, [gone, onClose]);
   return control && (
-    <Job model={model} link={link} label={reading.label} state={control.state} controls={control.controls} onClose={onClose} />
+    <Job model={model} link={link} label={reading.label} note={reading.note} state={control.state} controls={control.controls}
+      onClose={onClose} />
   );
 }
 
-function Job({ model, link, label, state, controls, onClose }: {
+function Job({ model, link, label, note: remarkOn, state, controls, onClose }: {
   model: System;
   link: Link;
   label: string;
+  note?: (value: number) => string | null;
   state: ControlState;
   controls: Controls;
   onClose: () => void;
@@ -210,6 +212,8 @@ function Job({ model, link, label, state, controls, onClose }: {
   }
 
   const ceiling = limited === null ? null : state.ceiling;
+  // An admin with no highest set, or past one set for operators, has the device's own.
+  const open = controls.admin && (ceiling === null || limited?.bindsAdmins === false);
   const [note, tone] = ((): [string, string] => {
     if (locked) {
       return ["The device does not allow this to be changed now, as when a remote panel sets it.", "unsure"];
@@ -224,16 +228,16 @@ function Job({ model, link, label, state, controls, onClose }: {
       return [saved.text, saved.failed ? "failed" : "good"];
     }
     if (staged > top) {
-      const why = setting || limited === null || (ceiling === null && controls.admin) ? `the device's ${format(top)}`
+      const why = setting || limited === null || open ? `the device's ${format(top)}`
         : ceiling !== null ? `the ${limited.name.toLowerCase()} of ${format(ceiling)}` : `the present ${noun}`;
       return [`That is above ${why}.`, "failed"];
     }
     if (low !== null && staged < low) {
       return [`That is below the device's ${format(low)}.`, "failed"];
     }
-    const recharge = rechargeNote(state.name, staged, controls.states);
-    if (recharge !== null) {
-      return [recharge, "unsure"];
+    const remark = setting ? null : remarkOn?.(staged) ?? null;
+    if (remark !== null) {
+      return [remark, "unsure"];
     }
     if (setting) {
       return [limited.rule, ""];
@@ -248,7 +252,7 @@ function Job({ model, link, label, state, controls, onClose }: {
     : `${setting ? "Save" : "Set"} ${format(staged)}`;
   const presets = kind.presets.filter((preset) => preset >= (low ?? 0) && preset <= top);
   const railTop = kind.railTop(top);
-  const railEnd = setting || (limited === null || (ceiling === null && controls.admin)) ? `Device most ${format(state.high ?? 0)}`
+  const railEnd = setting || limited === null || open ? `Device most ${format(state.high ?? 0)}`
     : ceiling !== null ? `${limited.short} ${format(ceiling)}` : `Now ${format(state.value)}`;
   const marker = setting ? null : subject.marker;
   const [big, small] = kind.nudges;

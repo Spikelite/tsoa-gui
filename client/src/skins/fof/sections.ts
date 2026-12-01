@@ -53,7 +53,7 @@ function pageSections(part: PartName, model: System, controls: { name: string; v
   }
   if (part === "battery" && battery !== null) {
     return [
-      ...(batteryControlsGroup(controls) ? [section(CONTROLS)] : []),
+      ...(batteryControlsGroup(controls, battery) ? [section(CONTROLS)] : []),
       ...batteryGroups(battery).map(({ title }) => section(title)),
       ...checksSection(battery.checks),
     ];

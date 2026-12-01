@@ -10,7 +10,7 @@ import { PartPage } from "./PartPage";
 // first for an account that may change them.
 export function BatteryPage({ battery }: { battery: Battery }) {
   const cells = cellDetails(battery.cells, battery);
-  const controls = batteryControlsGroup(useControls()?.states ?? []);
+  const controls = batteryControlsGroup(useControls()?.states ?? [], battery);
   return (
     <PartPage part="battery" title="Battery" status={battery.status} state={batteryState(battery)}
       groups={[...(controls ? [controls] : []), ...batteryGroups(battery)]} checks={battery.checks}>
