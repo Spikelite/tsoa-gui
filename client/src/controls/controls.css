@@ -71,16 +71,17 @@
 .control-ceiling .control-note { flex-basis: 100%; }
 .control-note { opacity: 0.8; }
 
-/* A question before a change that ends something, with its two answers. */
+/* A question before a change that ends something, said in the status line, with its two answers under it. */
+.control-asking,
+.control-confirm { padding-left: 0.6em; border-left: 0.25em solid var(--status-attention); }
+
 .control-confirm {
   display: flex;
   flex-wrap: wrap;
   gap: 0.4em;
-  padding: 0.6em;
-  border-left: 0.25em solid var(--status-attention);
+  margin-top: -0.6em;
+  padding-top: 0.6em;
 }
-
-.control-confirm p { flex-basis: 100%; }
 .control-status:empty { display: none; }
 .control-failed { color: var(--status-fault); }
 .control-close { justify-self: start; }

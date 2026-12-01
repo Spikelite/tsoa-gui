@@ -91,9 +91,11 @@ describe("changing a charge limit held at full, in the minimal skin's panel", ()
     fireEvent.change(within(panel).getByLabelText("Percent"), { target: { value: "85" } });
     fireEvent.click(within(panel).getByRole("button", { name: "Set" }));
 
-    const asking = within(panel).getByRole("group", { name: "Before setting 85%" });
-    expect(asking).toHaveTextContent(
-      "The charge limit is held at full for a Wind Advisory. Set 85% instead, and stop holding it for this alert?");
+    const question =
+      "The charge limit is held at full for a Wind Advisory. Set 85% instead, and stop holding it for this alert?";
+    // Said where the status is read out, and describing the answers for whoever moves on to them.
+    expect(within(panel).getByRole("status")).toHaveTextContent(question);
+    const asking = within(panel).getByRole("group", { name: "Before setting 85%", description: question });
     fireEvent.click(within(asking).getByRole("button", { name: "Keep it full" }));
     expect(within(panel).getByText("Not changed.")).toBeInTheDocument();
     expect(posted(sent)).toEqual([]);

@@ -217,12 +217,6 @@ export function controlsGroup(
   return readings.length > 0 ? { title: "Controls", readings } : null;
 }
 
-/**
- * Where charging stops and where it starts again. Each meeting the other
- * cannot work as set, and what happens then is the service's own, so a value
- * that does is allowed and noted, on either setting, since an operator can
- * move only the charge limit.
- */
 /** Alerts named in a sentence: a Wind Advisory, or a Wind Advisory and an Ice Storm Warning. */
 export function alertWords(names: string[]): string {
   const words = names.map((name) => `${/^[AEIOU]/.test(name) ? "an" : "a"} ${name}`);
@@ -230,9 +224,13 @@ export function alertWords(names: string[]): string {
 }
 
 /**
- * The charge limit and recharge point, and with why, where a weather alert
- * holds the limit at full: the alerts, and what it goes back to and when.
- * Changing the limit then ends the hold, which is asked about first.
+ * Where charging stops and where it starts again. Each meeting the other
+ * cannot work as set, and what happens then is the service's own, so a value
+ * that does is allowed and noted, on either setting, since an operator can
+ * move only the charge limit. Where a weather alert holds the limit at full,
+ * the battery's Charge section, given why, also says which alert, and what
+ * the limit goes back to and when; changing the limit then ends the hold,
+ * which is asked about first.
  */
 function chargeSettings(battery: Battery, limit: number | null, recharge: number | null, why = false): Reading[] {
   const meets = (words: string, other: number | null, reached: (value: number, other: number) => boolean) =>

@@ -34,7 +34,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from .accounts import Account, Accounts, Change, Role, Session
+from .accounts import Account, Accounts, Change, Outcome, Role, Session
 from .model import ChargeRaise, System
 from .signin import requires
 from .venus import CHARGE_CEILING, Device, NotConnected, Readings, gps_position
@@ -51,6 +51,8 @@ FETCH_TIMEOUT_S = 20.0
 # inside or outside an alert's area, and no closer than that.
 PLACES = 3
 DEFAULT_WAIT_MINUTES = 60
+# As long as the controls wait for the device to report a change.
+CONFIRM_WITHIN_S = 10.0
 MOST_WAIT_MINUTES = 2 * 24 * 60
 # Where Venus keeps the certificates its own Python does not find by itself.
 CA_BUNDLE = Path("/etc/ssl/certs/ca-certificates.crt")
@@ -209,6 +211,11 @@ class Raised:
     alerts: list[str]
     # Whether the device has reported the raised value, after which a different one is someone's change.
     confirmed: bool = False
+    # Every alert it has been held for, kept so that a change made before the
+    # weather service next answers, after a restart, still passes them over.
+    ids: list[str] = field(default_factory=list)
+    # Why it is going back, while the device has yet to report the value it went back to.
+    returning: str | None = None
 
 
 @dataclass
@@ -287,7 +294,7 @@ class WeatherAlerts:
         state = await self._loaded()
         if state.raised is None:
             return
-        state.passed |= {alert.id for alert in self.in_force}
+        self._pass_over(state)
         state.raised = None
         self._cleared_at = None
         await self._keep(state)
@@ -328,6 +335,7 @@ class WeatherAlerts:
             self.in_force, self.problem = [], None
             if state.raised is not None:
                 await self._put_back(state, "Weather alerts were turned off.")
+                await self._keep(state)
             return
         position = gps_position(readings) or (
             (settings.latitude, settings.longitude)
@@ -363,19 +371,32 @@ class WeatherAlerts:
         value = self.device.readings.number("settings", 0, CHARGE_CEILING)
         if value is None:
             return
+        if raised.returning is not None:
+            if value != raised.to:
+                # Gone back, or changed by someone since: the raise is over either way.
+                state.raised = None
+                self._cleared_at = None
+                return
+            if not live:
+                # The return did not take, so it is asked for again.
+                await self._put_back(state, raised.returning)
+                return
+            # An alert came back before the return took, so the raise holds.
+            raised.returning = None
         if value == raised.to:
             raised.confirmed = True
         elif raised.confirmed or value != raised.returns_to:
             # Changed on the device itself, which ends the raise as a change made here would.
-            state.passed |= {alert.id for alert in self.in_force}
+            self._pass_over(state)
             state.raised = None
             self._cleared_at = None
             return
-        elif not await self._write(raised.to, value, f"For {alert_words(raised.alerts)}."):
-            # The raise never took, so it is asked for again.
+        elif await self._write(raised.to, value, f"For {alert_words(raised.alerts)}.") is None:
+            # The raise never took, and the device cannot be reached to ask again.
             return
         if live:
             raised.alerts = _names(live)
+            raised.ids = sorted(set(raised.ids) | {alert.id for alert in live})
             self._cleared_at = None
             return
         raised.alerts = []
@@ -391,12 +412,15 @@ class WeatherAlerts:
             self.problem = "The device has no charge limit to raise."
             return
         if value >= high:
-            # Already full, by someone's choice, which is theirs to undo.
+            # Already full by someone's choice, which is theirs to undo: the
+            # alerts in force are passed over, so lowering it later stands.
+            state.passed |= {alert.id for alert in live}
             return
         names = _names(live)
-        if await self._write(high, value, f"For {alert_words(names)}."):
+        if await self._write(high, value, f"For {alert_words(names)}.") is not None:
             state.raised = Raised(returns_to=value, to=high, alerts=names,
-                                  confirmed=readings.number("settings", 0, CHARGE_CEILING) == high)
+                                  confirmed=readings.number("settings", 0, CHARGE_CEILING) == high,
+                                  ids=sorted(alert.id for alert in live))
             self._cleared_at = None
 
     async def _put_back(self, state: State, why: str) -> None:
@@ -405,28 +429,36 @@ class WeatherAlerts:
         value = self.device.readings.number("settings", 0, CHARGE_CEILING)
         if value is None:
             return
-        # A ceiling someone has changed since is left as they set it.
-        if value == raised.to and not await self._write(raised.returns_to, value, why):
+        # A ceiling someone has changed since is left as they set it. One
+        # still raised ends its raise only once the device reports the
+        # return; until then the return is asked for again at each check.
+        if value == raised.to and await self._write(raised.returns_to, value, why) != "confirmed":
+            raised.returning = why
             return
         state.raised = None
         self._cleared_at = None
-        await self._keep(state)
 
-    async def _write(self, value: float, old: float | None, why: str) -> bool:
-        """Sets the ceiling as the controls would, and records it; False if the device cannot be reached."""
+    def _pass_over(self, state: State) -> None:
+        """Passes over the alerts a raise is for, kept or in force, so they raise the ceiling no more."""
+        state.passed |= {alert.id for alert in self.in_force}
+        if state.raised is not None:
+            state.passed |= set(state.raised.ids)
+
+    async def _write(self, value: float, old: float | None, why: str) -> Outcome | None:
+        """Sets the ceiling as the controls would, and records it; None if the device cannot be reached."""
         key = ("settings", 0, CHARGE_CEILING)
         updates = self.device.readings.updates.get(key, 0)
         try:
             await self.device.write(*key, int(value))
         except NotConnected:
             self.problem = "The device cannot be reached to change the charge limit."
-            return False
-        reported = await self.device.reports(key, after=updates, within=10.0)
+            return None
+        reported = await self.device.reports(key, after=updates, within=CONFIRM_WITHIN_S)
+        outcome: Outcome = "confirmed" if reported else "unconfirmed"
         await asyncio.to_thread(self.accounts.record_change, Change(
             at=self._wall(), account=MADE_BY, control=CONTROL, instance=0, old=old, new=value,
-            outcome="confirmed" if reported else "unconfirmed", reason=why,
-            reported=self.device.readings.get(*key), automatic=True))
-        return True
+            outcome=outcome, reason=why, reported=self.device.readings.get(*key), automatic=True))
+        return outcome
 
     async def _loaded(self) -> State:
         if self._state is None:

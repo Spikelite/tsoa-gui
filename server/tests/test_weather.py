@@ -23,11 +23,13 @@ SPOT = (38.889, -77.035)
 
 
 class FakeDevice(Device):
-    """A device with a charge service's ceiling that takes each write and reports it back a little later."""
+    """A device with a charge service's ceiling that takes each write and reports it back a little later,
+    unless it is deaf, when a write is lost."""
 
     def __init__(self, ceiling: float | None = 80, highest: float = 100) -> None:
         super().__init__()
         self.written: list[tuple[str, object]] = []
+        self.deaf = False
         if ceiling is not None:
             self.readings.update(CEILING, ceiling, (70, highest))
 
@@ -36,7 +38,8 @@ class FakeDevice(Device):
             key = (service, int(instance), path)
             value = json.loads(payload)["value"]
             self.written.append((path, value))
-            asyncio.get_running_loop().call_later(0.01, self.readings.update, key, value, self.readings.bounds[key])
+            if not self.deaf:
+                asyncio.get_running_loop().call_later(0.01, self.readings.update, key, value, self.readings.bounds[key])
 
         self.attach(send)
 
@@ -251,6 +254,63 @@ def test_a_change_on_the_device_ends_the_raise_for_the_alerts_and_their_updates(
     sky.alerts = [GALE]
     check(watch)
     assert device.ceiling == 100
+
+
+def test_a_change_after_a_restart_before_the_weather_service_answers_still_passes_over_the_alert(tmp_path: Path):
+    device, sky, clock = FakeDevice(80), Sky(), Clock()
+    sky.alerts = [WIND]
+    check(watching(tmp_path, device, sky, clock))
+    again = WeatherAlerts(Accounts(tmp_path / "accounts.db"), device, fetch=sky, clock=clock)
+    sky.failure = "The weather service could not be reached."
+    check(again)
+    # Someone sets 85% and says to end the raise, before the weather service has answered since the restart.
+    device.readings.update(CEILING, 85, (70, 100))
+    asyncio.run(again.end_raise())
+    sky.failure = None
+    check(again)
+    assert device.ceiling == 85
+    assert device.written == [("Settings/ChargeCeiling/Soc", 100)]
+
+
+def test_lowering_a_limit_left_at_its_highest_while_an_alert_is_in_force_is_not_overruled(tmp_path: Path):
+    device, sky = FakeDevice(100), Sky()
+    sky.alerts = [WIND]
+    watch = watching(tmp_path, device, sky, Clock())
+    check(watch)
+    device.readings.update(CEILING, 80, (70, 100))
+    check(watch)
+    assert device.written == [] and device.ceiling == 80
+    # An alert issued after that raises it.
+    sky.alerts = [WIND, GALE]
+    check(watch)
+    assert device.ceiling == 100
+
+
+@pytest.mark.parametrize("how", ["cleared", "turned off"])
+def test_a_return_the_device_does_not_report_is_asked_for_again_and_the_raise_holds_until_then(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str):
+    monkeypatch.setattr(weather_module, "CONFIRM_WITHIN_S", 0.05)
+    device, sky = FakeDevice(80), Sky()
+    sky.alerts = [WIND]
+    watch = watching(tmp_path, device, sky, Clock(), wait_minutes=0)
+    check(watch)
+    device.deaf = True
+    if how == "cleared":
+        sky.alerts = []
+    else:
+        asyncio.run(watch.change_settings(Settings(on=False, latitude=SPOT[0], longitude=SPOT[1])))
+    check(watch)
+    assert device.ceiling == 100
+    assert battery_of(watch).charge_raise is not None
+    assert watch.accounts.changes()[0].outcome == "unconfirmed"
+    # Kept across a restart, and tried again at the next check.
+    again = WeatherAlerts(Accounts(tmp_path / "accounts.db"), device, fetch=sky, clock=Clock())
+    device.deaf = False
+    check(again)
+    assert device.ceiling == 80
+    assert battery_of(again).charge_raise is None
+    assert [(change.new, change.outcome) for change in again.accounts.changes()] == [
+        (80, "confirmed"), (80, "unconfirmed"), (100, "confirmed")]
 
 
 def test_turning_the_setting_off_puts_the_ceiling_back_at_once(tmp_path: Path):

@@ -23,6 +23,7 @@ export function LimitPanel(props: {
   const { state, controls } = props;
   const { kind, ceiling } = describe(state.name);
   const heading = useId();
+  const said = useId();
   const low = state.low ?? 0;
   const top = highest(state, controls.admin);
   const [typed, setTyped] = useState(String(state.value));
@@ -79,30 +80,31 @@ export function LimitPanel(props: {
             </label>
             <button type="submit" disabled={pending || asking !== null}>Set</button>
           </form>
-          {asking !== null && (
-            <div className="control-confirm" role="group" aria-label={`Before setting ${kind.format(asking.value)}`}>
-              <p>{asking.question}</p>
-              <button type="button" onClick={() => {
-                setAsking(null);
-                void set(asking.value, true);
-              }}>{asking.go}</button>
-              <button type="button" onClick={() => {
-                setAsking(null);
-                setKept(true);
-              }}>{asking.keep}</button>
-            </div>
-          )}
           {ceiling !== null && state.ceiling === null && !controls.admin && (
             <p className="control-note">{ceiling.lowerOnly}</p>
           )}
           {remark !== null && <p className="control-note">{remark}</p>}
         </>
       )}
-      <p className={`control-status${typo || (status.kind === "done" && status.tone === "failed") ? " control-failed" : ""}`}
-        role="status">
-        {typo ? kind.typo : kept ? "Not changed." : status.kind === "pending" ? `Setting ${kind.format(status.value)}.`
-          : status.kind === "done" ? status.text : ""}
+      {/* A question before a change is said where the status is, so it is read out as it appears. */}
+      <p id={said} role="status" className={`control-status${asking !== null ? " control-asking" : ""}${
+        typo || (status.kind === "done" && status.tone === "failed") ? " control-failed" : ""}`}>
+        {asking !== null ? asking.question : typo ? kind.typo : kept ? "Not changed."
+          : status.kind === "pending" ? `Setting ${kind.format(status.value)}.` : status.kind === "done" ? status.text : ""}
       </p>
+      {asking !== null && (
+        <div className="control-confirm" role="group" aria-label={`Before setting ${kind.format(asking.value)}`}
+          aria-describedby={said}>
+          <button type="button" onClick={() => {
+            setAsking(null);
+            void set(asking.value, true);
+          }}>{asking.go}</button>
+          <button type="button" onClick={() => {
+            setAsking(null);
+            setKept(true);
+          }}>{asking.keep}</button>
+        </div>
+      )}
       {controls.admin && ceiling !== null && <CeilingForm state={state} controls={controls} kind={kind} ceiling={ceiling} />}
       <button type="button" className="control-close" onClick={props.onClose}>Close</button>
     </section>
