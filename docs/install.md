@@ -121,7 +121,7 @@ The first time, tsoa-gui has no accounts yet, and the page asks for a setup code
 
 Enter it with a name and a password for yourself. That first account is the admin, and goes on to `https://192.0.2.10:8088/account`, where an admin adds an account for anyone else, choosing its role: a viewer sees the readings, an operator also uses the controls, and an admin also manages the accounts and settings. Nobody can sign themselves up. Give each person their password; they can change it on the same page once signed in, and an admin can set a new one for anyone who forgets theirs.
 
-A browser stays signed in for up to thirty days, or a week if it is not used. Restarting tsoa-gui, which a reboot or an update does, signs everyone out.
+A browser stays signed in for up to thirty days, or a week if it is not used, and stays signed in when tsoa-gui restarts, as it does with a reboot or an update.
 
 If no admin can sign in any more, start over, on the device: this removes every account, the record of changes and the breaker sizes, and tsoa-gui writes a new setup code.
 

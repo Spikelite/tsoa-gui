@@ -1,10 +1,13 @@
 """Accounts, their passwords and roles, and the sessions of those signed in.
 
-Accounts live in SQLite in the server's data directory. Sessions live only in
-memory: they end when the server restarts, which on the device means a reboot
-or an update, and a request never writes to the device's storage just to note
-that a session was used. Their lifetimes run on the monotonic clock, since the
-device may have no real-time clock and its wall clock jumps when it is set.
+Accounts and the sessions open on them live in SQLite in the server's data
+directory, so a restart, which on the device comes with a reboot or an update,
+signs nobody out. Sessions are timed on a clock of their own, which runs on
+the monotonic clock while the server runs, since the device may have no
+real-time clock and its wall clock jumps when it is set. Across a restart it
+carries on from where it was, or from the wall clock if that is later, so the
+time the server was down counts once the wall clock is set; before then that
+time is left out, and a session lasts that much longer.
 """
 import hashlib
 import hmac
@@ -56,6 +59,11 @@ PASSWORD_MAX = 1024
 # A session ends after a week unused, and after thirty days whatever happens.
 IDLE_S = 7 * 24 * 3600
 LIFETIME_S = 30 * 24 * 3600
+# The device's storage is an SD card, so a session's last use is written at
+# most this often rather than on every request. Its week unused is counted
+# from the last use written, so it can end up to this much sooner than a week
+# after it was really last used, and never later.
+SEEN_EVERY_S = 5 * 60
 
 # Sign-in is refused for a while after this many failures within the window,
 # for one account name, or from one address across all names.
@@ -112,6 +120,17 @@ UPGRADES = [
     CREATE TABLE kept (
         name TEXT PRIMARY KEY,
         value TEXT NOT NULL
+    );
+    """,
+    # The sessions open, found by a hash of their token, which is never kept
+    # itself, and timed on the session clock.
+    """
+    CREATE TABLE sessions (
+        key TEXT PRIMARY KEY,
+        account_id INTEGER NOT NULL,
+        csrf TEXT NOT NULL,
+        started REAL NOT NULL,
+        seen REAL NOT NULL
     );
     """,
 ]
@@ -260,13 +279,16 @@ class Accounts:
     """
 
     def __init__(self, path: Path | None = None, setup_file: Path | None = None,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic, wall: Callable[[], float] = time.time) -> None:
         self.clock = clock
+        self.wall = wall
         self.path = path
         self.setup_file = setup_file
         self._lock = threading.Lock()
         self._connection: sqlite3.Connection | None = None
-        self._sessions: dict[str, Session] = {}
+        # The session clock reads _session_base when the monotonic clock read _clock_base.
+        self._session_base = 0.0
+        self._clock_base = 0.0
         self._failures = Failures(clock)
         self._code: str | None = None
 
@@ -290,7 +312,17 @@ class Accounts:
                 version = 1
             for number, upgrade in enumerate(UPGRADES[version - 1:], start=version + 1):
                 db.executescript(f"BEGIN; {upgrade} PRAGMA user_version = {number}; COMMIT;")
+            # The session clock starts from the latest use written before a
+            # restart, so it never runs back, and from the wall clock if that
+            # is later, so the time the server was down counts. A wall clock
+            # not yet set is behind and leaves that time out, letting sessions
+            # last that much longer; one set wrongly ahead can only end them sooner.
+            latest = db.execute("SELECT MAX(seen) FROM sessions").fetchone()[0]
+            self._session_base = max(self.wall(), latest or 0.0)
+            self._clock_base = self.clock()
             self._connection = db
+            with self._transaction():
+                self._remove_expired(self._session_base)
         return self._connection
 
     def close(self) -> None:
@@ -437,9 +469,11 @@ class Accounts:
 
     def open_session(self, account: Account) -> str:
         token = secrets.token_urlsafe(32)
-        now = self.clock()
-        with self._lock:
-            self._sessions[_token_key(token)] = Session(account.id, secrets.token_urlsafe(32), now, now)
+        with self._lock, self._transaction():
+            now = self._now()
+            self._remove_expired(now)
+            self._db.execute("INSERT INTO sessions (key, account_id, csrf, started, seen) VALUES (?, ?, ?, ?, ?)",
+                             (_token_key(token), account.id, secrets.token_urlsafe(32), now, now))
         return token
 
     def session(self, token: str | None) -> tuple[Session, Account] | None:
@@ -447,25 +481,29 @@ class Accounts:
         if not token:
             return None
         key = _token_key(token)
-        now = self.clock()
         with self._lock:
-            session = self._sessions.get(key)
-            if session is None:
-                return None
-            if now - session.seen > IDLE_S or now - session.started > LIFETIME_S:
-                del self._sessions[key]
-                return None
-            row = self._db.execute("SELECT id, name, role FROM accounts WHERE id = ?",
-                                   (session.account_id,)).fetchone()
+            now = self._now()
+            row = self._db.execute(
+                "SELECT sessions.account_id, sessions.csrf, sessions.started, sessions.seen, accounts.name,"
+                " accounts.role FROM sessions JOIN accounts ON accounts.id = sessions.account_id"
+                " WHERE sessions.key = ?", (key,)).fetchone()
             if row is None:
-                del self._sessions[key]
                 return None
-            session.seen = now
-        return session, Account(row[0], row[1], Role(row[2]))
+            session = Session(row[0], row[1], row[2], row[3])
+            if _expired(session, now):
+                with self._transaction():
+                    self._db.execute("DELETE FROM sessions WHERE key = ?", (key,))
+                return None
+            if now - session.seen >= SEEN_EVERY_S:
+                session.seen = now
+                with self._transaction():
+                    self._db.execute("UPDATE sessions SET seen = ? WHERE key = ?", (now, key))
+                    self._remove_expired(now)
+        return session, Account(row[0], row[4], Role(row[5]))
 
     def sign_out(self, token: str) -> None:
-        with self._lock:
-            self._sessions.pop(_token_key(token), None)
+        with self._lock, self._transaction():
+            self._db.execute("DELETE FROM sessions WHERE key = ?", (_token_key(token),))
 
     # Changes made on the device
 
@@ -534,9 +572,15 @@ class Accounts:
             raise Conflict("This is the only admin account. Make another account an admin first.")
 
     def _end_sessions(self, account_id: int, keep: str | None = None) -> None:
-        for key in [key for key, session in self._sessions.items()
-                    if session.account_id == account_id and key != keep]:
-            del self._sessions[key]
+        self._db.execute("DELETE FROM sessions WHERE account_id = ? AND key IS NOT ?", (account_id, keep))
+
+    def _now(self) -> float:
+        """The session clock, which opening the database starts."""
+        _ = self._db
+        return self._session_base + self.clock() - self._clock_base
+
+    def _remove_expired(self, now: float) -> None:
+        self._db.execute("DELETE FROM sessions WHERE seen < ? OR started < ?", (now - IDLE_S, now - LIFETIME_S))
 
     def _check_attempts(self, keys: Iterable[str], limit: int) -> None:
         with self._lock:
@@ -569,6 +613,10 @@ class _Transaction:
         self.db.execute("COMMIT" if kind is None else "ROLLBACK")
 
 
+def _expired(session: Session, now: float) -> bool:
+    return now - session.seen > IDLE_S or now - session.started > LIFETIME_S
+
+
 def _json(value: Any) -> str | None:
     return None if value is None else json.dumps(value)
 
@@ -578,8 +626,8 @@ def _unjson(text: str | None) -> Any:
 
 
 def _token_key(token: str) -> str:
-    # Only a hash of each token is kept, so the sessions in memory cannot be
-    # used to sign in as anyone.
+    # Only a hash of each token is kept, so the sessions in the database cannot
+    # be used to sign in as anyone.
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
