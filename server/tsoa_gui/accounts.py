@@ -3,9 +3,11 @@
 Accounts and the sessions open on them live in SQLite in the server's data
 directory, so a restart, which on the device comes with a reboot or an update,
 signs nobody out. Sessions are timed on a clock of their own, which runs on
-the monotonic clock while the server runs and carries on across a restart from
-where it was, since the device may have no real-time clock and its wall clock
-jumps when it is set.
+the monotonic clock while the server runs, since the device may have no
+real-time clock and its wall clock jumps when it is set. Across a restart it
+carries on from where it was, or from the wall clock if that is later, so the
+time the server was down counts once the wall clock is set; before then that
+time is left out, and a session lasts that much longer.
 """
 import hashlib
 import hmac
