@@ -1,3 +1,5 @@
+import hashlib
+import sqlite3
 import stat
 import sys
 import threading
@@ -7,7 +9,8 @@ from pathlib import Path
 import pytest
 
 from tsoa_gui.accounts import (
-    FAILURE_WINDOW_S, FAILURES_PER_ADDRESS, FAILURES_PER_NAME, HASHES_AT_ONCE, IDLE_S, LIFETIME_S, AccountError,
+    FAILURE_WINDOW_S, FAILURES_PER_ADDRESS, FAILURES_PER_NAME, HASHES_AT_ONCE, IDLE_S, LIFETIME_S, SEEN_EVERY_S,
+    AccountError,
     Accounts, Conflict,
     Role, TooManyAttempts, WrongPassword, check_password, hash_password,
 )
@@ -115,14 +118,156 @@ def test_the_setup_code_outlives_a_restart(tmp_path: Path):
     assert Accounts(tmp_path / "accounts.db", tmp_path / "setup-code").setup_code() == code
 
 
-def test_accounts_outlive_a_restart_and_sessions_do_not(tmp_path: Path):
-    before = Accounts(tmp_path / "accounts.db")
-    before.create("owner", PASSWORD, Role.ADMIN)
+def test_accounts_and_sessions_outlive_a_restart(tmp_path: Path):
+    wall = Clock()
+    wall.now = 1.8e9
+    before = Accounts(tmp_path / "accounts.db", clock=Clock(), wall=wall)
+    owner = before.create("owner", PASSWORD, Role.ADMIN)
     token, _ = before.sign_in("owner", PASSWORD, "192.0.2.10")
+    opened = before.session(token)
     before.close()
-    after = Accounts(tmp_path / "accounts.db")
+    wall.now += 600
+    # A reboot starts the monotonic clock again.
+    after = restart(tmp_path, Clock(), wall)
     assert [account.name for account in after.all()] == ["owner"]
-    assert after.session(token) is None
+    current = after.session(token)
+    assert opened is not None and current is not None
+    assert current[0].csrf == opened[0].csrf and current[1] == owner
+    # The role is still read from the account on each request.
+    after.create("second", PASSWORD, Role.ADMIN)
+    after.set_role(owner, Role.OPERATOR)
+    current = after.session(token)
+    assert current is not None and current[1].role == Role.OPERATOR
+
+
+def restart(tmp_path: Path, clock: Clock, wall: Clock) -> Accounts:
+    return Accounts(tmp_path / "accounts.db", clock=clock, wall=wall)
+
+
+def signed_in_on_disk(tmp_path: Path) -> tuple[str, Clock]:
+    wall = Clock()
+    wall.now = 1.8e9
+    accounts = Accounts(tmp_path / "accounts.db", clock=Clock(), wall=wall)
+    accounts.create("owner", PASSWORD, Role.ADMIN)
+    token, _ = accounts.sign_in("owner", PASSWORD, "192.0.2.10")
+    accounts.close()
+    return token, wall
+
+
+def stored_sessions(tmp_path: Path) -> list[tuple[str, int, str, float, float]]:
+    db = sqlite3.connect(tmp_path / "accounts.db")
+    try:
+        return db.execute("SELECT key, account_id, csrf, started, seen FROM sessions").fetchall()
+    finally:
+        db.close()
+
+
+def test_a_session_left_unused_while_the_server_was_down_ends(tmp_path: Path):
+    token, wall = signed_in_on_disk(tmp_path)
+    wall.now += IDLE_S - 60
+    assert restart(tmp_path, Clock(), wall).session(token) is not None
+    token, wall = signed_in_on_disk(tmp_path / "again")
+    wall.now += IDLE_S + 60
+    assert restart(tmp_path / "again", Clock(), wall).session(token) is None
+
+
+def test_a_session_ends_after_its_lifetime_across_restarts(tmp_path: Path):
+    token, wall = signed_in_on_disk(tmp_path)
+    started = wall.now
+    while wall.now < started + LIFETIME_S:
+        accounts = restart(tmp_path, Clock(), wall)
+        assert accounts.session(token) is not None
+        accounts.close()
+        wall.now += IDLE_S / 2
+    assert restart(tmp_path, Clock(), wall).session(token) is None
+
+
+def test_sessions_carry_on_from_where_they_were_while_the_wall_clock_is_unset(tmp_path: Path):
+    token, wall = signed_in_on_disk(tmp_path)
+    # A device with no real-time clock can boot with its clock far in the past.
+    wall.now = 0.0
+    clock = Clock()
+    accounts = restart(tmp_path, clock, wall)
+    assert accounts.session(token) is not None
+    # Running time still counts toward the limits.
+    clock.now += IDLE_S + 1
+    assert accounts.session(token) is None
+
+
+@pytest.mark.parametrize("end", ["sign out", "password", "remove"])
+def test_a_session_ended_stays_ended_after_a_restart(tmp_path: Path, end: str):
+    wall = Clock()
+    accounts = Accounts(tmp_path / "accounts.db", clock=Clock(), wall=wall)
+    accounts.create("owner", PASSWORD, Role.ADMIN)
+    crew = accounts.create("crew", PASSWORD, Role.OPERATOR)
+    one, _ = accounts.sign_in("crew", PASSWORD, "192.0.2.10")
+    other, _ = accounts.sign_in("crew", PASSWORD, "192.0.2.20")
+    if end == "sign out":
+        accounts.sign_out(other)
+    elif end == "password":
+        accounts.set_password(crew, "battery staple", keep=one)
+    else:
+        accounts.remove(crew)
+    accounts.close()
+    after = restart(tmp_path, Clock(), wall)
+    assert after.session(other) is None
+    assert (after.session(one) is None) == (end == "remove")
+
+
+def test_the_database_holds_no_usable_token(tmp_path: Path):
+    accounts = Accounts(tmp_path / "accounts.db")
+    accounts.create("owner", PASSWORD, Role.ADMIN)
+    token, _ = accounts.sign_in("owner", PASSWORD, "192.0.2.10")
+    # The write-ahead log as well as the database, while they are open.
+    written = b"".join(path.read_bytes() for path in tmp_path.iterdir())
+    assert token.encode() not in written
+    [(key, *_)] = stored_sessions(tmp_path)
+    assert key == hashlib.sha256(token.encode()).hexdigest()
+    accounts.close()
+    assert token.encode() not in (tmp_path / "accounts.db").read_bytes()
+
+
+def test_a_session_is_written_as_seen_only_every_few_minutes(tmp_path: Path):
+    clock = Clock()
+    accounts = Accounts(tmp_path / "accounts.db", clock=clock)
+    accounts.create("owner", PASSWORD, Role.ADMIN)
+    token, _ = accounts.sign_in("owner", PASSWORD, "192.0.2.10")
+    [(*_, started, seen)] = stored_sessions(tmp_path)
+    for _ in range(4):
+        clock.now += SEEN_EVERY_S / 5
+        assert accounts.session(token) is not None
+    assert stored_sessions(tmp_path)[0][4] == seen
+    clock.now += SEEN_EVERY_S / 5
+    assert accounts.session(token) is not None
+    assert stored_sessions(tmp_path)[0][4] == started + SEEN_EVERY_S
+    # The week unused counts from the use written, so the uses since end it no later.
+    clock.now += SEEN_EVERY_S / 2
+    assert accounts.session(token) is not None
+    clock.now += IDLE_S - SEEN_EVERY_S / 2 + 1
+    assert accounts.session(token) is None
+
+
+def test_ended_sessions_are_removed_from_time_to_time_and_at_start_up(tmp_path: Path):
+    wall = Clock()
+    clock = Clock()
+    accounts = Accounts(tmp_path / "accounts.db", clock=clock, wall=wall)
+    accounts.create("owner", PASSWORD, Role.ADMIN)
+    accounts.sign_in("owner", PASSWORD, "192.0.2.10")
+    clock.now += IDLE_S / 2
+    used, _ = accounts.sign_in("owner", PASSWORD, "192.0.2.20")
+    clock.now += IDLE_S / 2 + 1
+    # Writing that one session was used clears out the one left for a week.
+    assert accounts.session(used) is not None
+    assert len(stored_sessions(tmp_path)) == 1
+    # So does signing in.
+    clock.now += IDLE_S + 1
+    accounts.sign_in("owner", PASSWORD, "192.0.2.30")
+    assert len(stored_sessions(tmp_path)) == 1
+    accounts.close()
+    # And starting up, here after the server was down for longer than any session lasts.
+    wall.now += 10 * LIFETIME_S
+    assert not restart(tmp_path, Clock(), wall).setup_needed()
+    assert stored_sessions(tmp_path) == []
 
 
 def test_guessing_the_setup_code_is_limited(accounts: Accounts):
