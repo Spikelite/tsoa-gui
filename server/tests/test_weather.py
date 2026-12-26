@@ -77,10 +77,11 @@ GALE = Alert(id="urn:example:gale-1", event="High Wind Warning", headline=None)
 
 
 def watching(tmp_path: Path, device: FakeDevice, sky: Sky, clock: Clock, on: bool = True,
-             wait_minutes: int = 60) -> WeatherAlerts:
+             wait_minutes: int = 60, alerts: tuple[str, ...] = ("Wind Advisory", "High Wind Warning")) -> WeatherAlerts:
     accounts = Accounts(tmp_path / "accounts.db")
     watch = WeatherAlerts(accounts, device, version="1.2.3", fetch=sky, clock=clock)
-    asyncio.run(watch.change_settings(Settings(on=on, latitude=SPOT[0], longitude=SPOT[1], wait_minutes=wait_minutes)))
+    asyncio.run(watch.change_settings(Settings(on=on, latitude=SPOT[0], longitude=SPOT[1], alerts=alerts,
+                                               wait_minutes=wait_minutes)))
     return watch
 
 
@@ -473,5 +474,33 @@ def test_alerts_are_named_with_the_article_they_take():
     assert weather_module.alert_words([]) == "weather alerts that have cleared"
 
 
-def test_the_starting_alerts_are_all_kinds_the_weather_service_issues():
-    assert set(weather_module.STARTING_ALERTS) <= set(weather_module.ALERT_TYPES)
+# Named here as well as in the module, so that a slip in either shows.
+LEFT_OFF = {"911 Telephone Outage", "Administrative Message", "Blue Alert", "Child Abduction Emergency",
+            "Short Term Forecast"}
+
+
+def test_a_new_installation_starts_with_every_kind_of_alert_but_five_that_can_be_added(served):
+    client, _, _, _ = served
+    signed_in(client, "owner")
+    shown = client.get("/api/weather").json()
+    assert set(shown["alert_types"]) - set(shown["alerts"]) == LEFT_OFF
+    assert len(shown["alerts"]) == len(shown["alert_types"]) - len(LEFT_OFF)
+
+
+def test_by_default_every_kind_but_the_five_raises_the_ceiling(tmp_path: Path):
+    device, sky = FakeDevice(80), Sky()
+    watch = watching(tmp_path, device, sky, Clock(), alerts=Settings().alerts)
+    every = [Alert(id=f"urn:example:{kind}", event=kind, headline=None) for kind in weather_module.ALERT_TYPES]
+    sky.alerts = [alert for alert in every if alert.event in LEFT_OFF]
+    check(watch)
+    assert watch.in_force == [] and device.ceiling == 80
+    sky.alerts = every
+    check(watch)
+    assert {alert.event for alert in watch.in_force} == set(weather_module.ALERT_TYPES) - LEFT_OFF
+    assert device.ceiling == 100
+
+
+def test_a_list_an_admin_has_saved_stays_as_it_was_saved(tmp_path: Path):
+    watching(tmp_path, FakeDevice(), Sky(), Clock(), alerts=("Wind Advisory", "Blue Alert"))
+    again = WeatherAlerts(Accounts(tmp_path / "accounts.db"), FakeDevice(), fetch=Sky(), clock=Clock())
+    assert asyncio.run(again.settings()).alerts == ("Wind Advisory", "Blue Alert")

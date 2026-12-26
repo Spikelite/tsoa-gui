@@ -93,17 +93,15 @@ ALERT_TYPES: tuple[str, ...] = (
     "Winter Storm Watch", "Winter Weather Advisory",
 )
 
-# The kinds that most often bring lines down or have a utility cut the
-# supply: wind, thunderstorms and tornadoes, tropical storms, winter storms
-# and ice, fire weather and extreme heat. Watches are among them, since for
-# a thunderstorm or a tornado the warning comes only minutes ahead.
-STARTING_ALERTS: tuple[str, ...] = (
-    "Wind Advisory", "High Wind Watch", "High Wind Warning", "Extreme Wind Warning",
-    "Severe Thunderstorm Watch", "Severe Thunderstorm Warning", "Tornado Watch", "Tornado Warning",
-    "Hurricane Watch", "Hurricane Warning", "Tropical Storm Watch", "Tropical Storm Warning",
-    "Typhoon Watch", "Typhoon Warning", "Winter Storm Watch", "Winter Storm Warning", "Blizzard Warning",
-    "Ice Storm Warning", "Red Flag Warning", "Extreme Heat Watch", "Extreme Heat Warning",
+# Kinds about people, the phone lines or the weather service itself, and its
+# routine forecast. They start off the list, and an admin can add them.
+LEFT_OFF_AT_FIRST: tuple[str, ...] = (
+    "911 Telephone Outage", "Administrative Message", "Blue Alert", "Child Abduction Emergency", "Short Term Forecast",
 )
+
+# Every other kind counts until an admin takes it off the list, so that no
+# alert goes unheeded because nobody knew to add it.
+STARTING_ALERTS: tuple[str, ...] = tuple(kind for kind in ALERT_TYPES if kind not in LEFT_OFF_AT_FIRST)
 
 
 class Unreachable(Exception):
