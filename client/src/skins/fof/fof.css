@@ -164,6 +164,46 @@ button.fof-elbow-top:focus-visible { outline: 2px solid var(--fof-ink); outline-
   background: var(--fof-periwinkle);
 }
 
+/* What the system is doing by itself, in the bar's empty stretch: words for
+   whoever looks, at the stretch's far end as a segment's name is, in the
+   bar's own color so that nothing draws the eye. */
+.fof-notices {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 1.6em;
+  min-width: 0;
+  padding: 0 0.85em;
+  overflow: hidden;
+  color: #000;
+}
+
+.fof-notice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 0;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.fof-notice b,
+.fof-notice small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.fof-notice b { font-size: 1.5em; font-weight: 500; }
+.fof-notice small { margin-top: 0.2em; font-size: 0.76em; }
+
+/* Beside an alarm, a notice takes no more than its share, and gives way
+   first where the bar is short of room. */
+.fof-notices-beside { flex: 0 1 auto; max-width: 40%; background: var(--fof-periwinkle); }
+
+@container (max-width: 70em) {
+  .fof-notices-beside { display: none; }
+}
+
+/* The bottom bar says the notices only where the top bar has no room for them. */
+.fof-notices-foot > .fof-notice { display: none; }
+
 /* The way round the system: a block for each part, in the color of its name. */
 .fof-side {
   grid-area: 3 / 1;
@@ -1550,8 +1590,14 @@ button.fof-elbow-top:focus-visible { outline: 2px solid var(--fof-ink); outline-
   .fof-side,
   .fof-vital,
   .fof-top > .fof-bar,
+  .fof-notices-beside,
   .fof-elbow::before,
   .fof-elbow::after { display: none; }
+
+  .fof-notices-foot { padding: 0 0.5em; }
+  .fof-notices-foot > .fof-notice { display: flex; flex-direction: row; align-items: baseline; gap: 0.5em; font-size: 0.8em; }
+  .fof-notices-foot .fof-notice b,
+  .fof-notices-foot .fof-notice small { margin: 0; font-size: 1em; }
 
   .fof-label { flex: 1; min-width: 0; font-size: 1.3em; }
 

@@ -8,6 +8,7 @@ import { partDetail } from "../details";
 import { Eased } from "../Eased";
 import * as f from "../format";
 import { LINK_SENTENCES, LINK_WORDS, type Link } from "../link";
+import { notices, type Notice } from "../notices";
 import { closePart, openPart, partAddress } from "../partView";
 import { isWorded, timeLeftReadings } from "../readings";
 import { STATUS_LABELS } from "../status";
@@ -71,6 +72,25 @@ function alertFor(state: Link, parts: Raised[], model: System): Alert | null {
   };
 }
 
+/**
+ * The notices, in a stretch of the frame's bar: words for whoever looks, in
+ * the bar's own color, which nothing makes move or flash.
+ */
+function Notices({ said, className }: { said: Notice[]; className: string }) {
+  return (
+    <span className={className}>
+      {said.map(({ id, title, detail }) => (
+        // Where the bar is short, the words end in an ellipsis, and the whole of them shows on hover.
+        <span key={id} className="fof-notice" title={`${title}: ${detail}`}>
+          <b>{title}</b>
+          <span className="fof-quiet">: </span>
+          <small>{detail}</small>
+        </span>
+      ))}
+    </span>
+  );
+}
+
 /** The figures for a part's own page, whose name the bar's title then gives. */
 function partVitals(part: PartName, model: System): Vital[] {
   const { battery, inverter_charger: inverter } = model;
@@ -106,7 +126,10 @@ function partVitals(part: PartName, model: System): Vital[] {
 // changes: one elbow turning a sidebar into a thick top bar, and another
 // turning it into a thin bottom bar. The top bar's segments say what the
 // screen is, how the system is doing, the time and how current the readings
-// are, and an alarm takes them over so that it reads from across a room. The
+// are, and an alarm takes them over so that it reads from across a room. What
+// the system is doing by itself, such as holding the charge limit at full for
+// a weather alert, is said quietly in the bar's empty stretch, beside an alarm
+// where there is room, and in the bottom bar on a phone held upright. The
 // sidebar is the way round the system, each block saying what its part has
 // raised, and the elbow above it the way back to the whole of it. On a small
 // panel each block carries its part's figure too, and on a part's page the
@@ -126,6 +149,7 @@ export function Frame({ model, part = null, state = "live", job, sections }: {
   const small = useSmallPanel();
   const parts = model ? raised(model) : [];
   const alert = model ? alertFor(state, parts, model) : null;
+  const said = model ? notices(model) : [];
   const open = (event: MouseEvent<HTMLAnchorElement>, name: PartName) => {
     event.preventDefault();
     openPart(name, event.currentTarget);
@@ -145,10 +169,13 @@ export function Frame({ model, part = null, state = "live", job, sections }: {
           {job?.title ?? (model && part ? partTitle(part, model) : "Power systems")}
         </span>
         {alert ? (
-          <span className={`fof-alert status-${alert.status}`} role="alert">
-            <b>{alert.words}</b>
-            {alert.detail && <small>{alert.detail}</small>}
-          </span>
+          <>
+            <span className={`fof-alert status-${alert.status}`} role="alert">
+              <b>{alert.words}</b>
+              {alert.detail && <small>{alert.detail}</small>}
+            </span>
+            {said.length > 0 && <Notices said={said} className="fof-notices fof-notices-beside" />}
+          </>
         ) : (
           <>
             {model && !job && (part ? partVitals(part, model) : vitals(model)).map(({ kind, value, format, text, withUnit, label, spare }) => (
@@ -160,7 +187,7 @@ export function Frame({ model, part = null, state = "live", job, sections }: {
                 <small>{label}</small>
               </span>
             ))}
-            <span className="fof-bar" aria-hidden="true" />
+            {said.length > 0 ? <Notices said={said} className="fof-bar fof-notices" /> : <span className="fof-bar" aria-hidden="true" />}
           </>
         )}
         <span className="fof-segment fof-clock-segment">
@@ -203,7 +230,11 @@ export function Frame({ model, part = null, state = "live", job, sections }: {
       <h1 className="fof-elbow fof-elbow-foot"><span>tsoa-gui</span></h1>
 
       <div className="fof-bottom">
-        <span className="fof-bar" aria-hidden="true" />
+        {said.length > 0 ? (
+          <Notices said={said} className="fof-bar fof-notices fof-notices-foot" />
+        ) : (
+          <span className="fof-bar" aria-hidden="true" />
+        )}
         {signedIn !== null && (
           <a className="fof-segment fof-account-segment" href="/account" title="Your account">{signedIn.name}</a>
         )}

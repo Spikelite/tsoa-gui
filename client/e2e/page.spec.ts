@@ -397,6 +397,34 @@ test("Sci-Fi FOF's question before ending a weather alert's hold fits, with answ
   }
 });
 
+test("Sci-Fi FOF says a weather alert's hold quietly in its frame, inside the bar at every size", async ({ page }) => {
+  // Invented: a charge limit held at full for two weather alerts, with no alarm taking over the top bar.
+  const held = { ...system, inverter_charger: { ...system.inverter_charger!, status: "normal", alarms: [] },
+    battery: { ...system.battery!, charge_raise: {
+      alerts: ["Winter Storm Warning", "High Wind Warning"], returns_to_percent: 80, returns_in_s: null } } };
+  await heldStream(page, [held, 0]);
+  const upright = page.viewportSize()!.height > page.viewportSize()!.width;
+  const sizes = upright ? [[412, 915], [360, 640]] : [[800, 480], [1366, 768], [1920, 1080], [3840, 2160], [3840, 714]];
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width: width!, height: height! });
+    await page.goto("/?skin=sci-fi-fof");
+    const shown = page.locator(upright ? ".fof-bottom .fof-notice" : ".fof-top .fof-notice");
+    await expect(shown).toBeVisible();
+    await expect(page.locator(upright ? ".fof-top .fof-notice" : ".fof-bottom .fof-notice")).toBeHidden();
+    const measured = await shown.evaluate((notice) => {
+      const stretch = notice.parentElement!;
+      const bar = stretch.getBoundingClientRect();
+      const box = notice.getBoundingClientRect();
+      return {
+        inside: box.left >= bar.left - 0.5 && box.right <= bar.right + 0.5 && box.top >= bar.top - 0.5 && box.bottom <= bar.bottom + 0.5,
+        // Words too long for the stretch end in an ellipsis rather than running past it.
+        spills: stretch.scrollWidth - stretch.clientWidth + notice.scrollWidth - notice.clientWidth,
+      };
+    });
+    expect(measured, `${width} x ${height}`).toEqual({ inside: true, spills: 0 });
+  }
+});
+
 test("Sci-Fi FOF's pill on a reading that can be changed stands taller than its row, which keeps its height", async ({ page }) => {
   await heldStream(page, [system, 0]);
   await page.route("**/api/session", (route) => route.fulfill({

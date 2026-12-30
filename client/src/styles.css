@@ -71,6 +71,15 @@ body {
   font-size: 0.9rem;
 }
 
+/* Something the system is doing by itself: information for whoever looks, so
+   in muted text with the blue that marks a normal state. */
+.notice-quiet {
+  border-color: var(--status-normal);
+  color: var(--text-muted);
+}
+
+.notice-quiet b { color: var(--text); font-weight: 600; }
+
 .waiting {
   padding: 2rem clamp(0.75rem, 2vw, 2rem);
   color: var(--text-muted);

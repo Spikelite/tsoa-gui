@@ -8,6 +8,7 @@ import type { System } from "./model/system";
 import { useSystem } from "./model/useSystem";
 import { SkinBoundary, type Reloading } from "./SkinBoundary";
 import { link, LINK_SENTENCES } from "./skins/link";
+import { notices } from "./skins/notices";
 import { addressWithSkin, chosenSkin, rememberSkin, SKINS } from "./skins/registry";
 import { SkinChoiceContext } from "./skins/skinChoice";
 
@@ -47,6 +48,10 @@ export function App({ store, reloading }: { store?: SystemStore; reloading?: Rel
         {!skin.framed && <h1>tsoa-gui</h1>}
         {/* A framed skin says how current the readings are in its own frame. */}
         {!skin.framed && <Notice model={model} connected={connected} busy={busy} />}
+        {/* What the system is doing by itself, said quietly for whoever looks. */}
+        {!skin.framed && model !== null && notices(model).map(({ id, title, detail }) => (
+          <p key={id} className="notice notice-quiet"><b>{title}:</b> {detail}</p>
+        ))}
         {!skin.framed && (
           <>
             <Clock />

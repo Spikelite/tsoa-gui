@@ -179,6 +179,34 @@ describe("FofSkin", () => {
     expect(within(screen.getByRole("region", { name: /Inverter/ })).queryByText("Overload")).toBeNull();
   });
 
+  it("says quietly in the top bar's empty stretch what the system is doing by itself", () => {
+    const calm = { ...system, inverter_charger: { ...system.inverter_charger!, status: "normal" as const, alarms: [] } };
+    // Invented: a charge limit held at full for a weather alert.
+    const held = { ...calm, battery: { ...calm.battery!, charge_raise: { alerts: ["Wind Advisory"], returns_to_percent: 80, returns_in_s: null } } };
+    const { container, rerender } = render(<FofSkin model={calm} />);
+    expect(container.querySelector(".fof-notice")).toBeNull();
+    expect(container.querySelector(".fof-top > .fof-bar")).toHaveAttribute("aria-hidden", "true");
+
+    rerender(<FofSkin model={held} />);
+    const top = container.querySelector(".fof-top > .fof-notices")!;
+    expect(top).toHaveTextContent("Wind Advisory: charge limit held at full");
+    expect(top).not.toHaveAttribute("aria-hidden");
+    expect(top.querySelector(".fof-notice")).toHaveAttribute("title", "Wind Advisory: charge limit held at full");
+    // Nothing about it interrupts: it is no alert and no live region, and the figures stay.
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(top.closest("[role], [aria-live]")).toBeNull();
+    expect(container.querySelectorAll(".fof-vital")).toHaveLength(4);
+    // The bottom bar says it too, and shows it only on a phone held upright, where the top bar has no room.
+    expect(container.querySelector(".fof-bottom > .fof-notices-foot")).toHaveTextContent("Wind Advisory: charge limit held at full");
+  });
+
+  it("keeps a notice beside an alarm that has taken over the top bar", () => {
+    const held = { ...system, battery: { ...system.battery!, charge_raise: { alerts: ["Wind Advisory"], returns_to_percent: 80, returns_in_s: null } } };
+    const { container } = render(<FofSkin model={held} />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Inverter Warning");
+    expect(container.querySelector(".fof-top > .fof-notices-beside")).toHaveTextContent("Wind Advisory: charge limit held at full");
+  });
+
   it("stops and dims everything inside the frame while the readings are not live", () => {
     const { container, rerender } = render(<FofSkin model={{ ...system, live: false }} />);
     expect(screen.getByRole("alert")).toHaveTextContent("StaleNot hearing from the device");

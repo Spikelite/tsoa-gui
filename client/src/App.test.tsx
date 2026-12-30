@@ -85,6 +85,21 @@ describe("App", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Lost the connection to the server");
   });
 
+  it("says quietly in the header what the system is doing by itself, in the minimal skin", () => {
+    const { store, emit } = fakeStore();
+    render(<App store={store} />);
+    emit("model", system);
+    expect(screen.queryByText(/charge limit held at full/)).toBeNull();
+    // Invented: a charge limit held at full for two weather alerts.
+    emit("model", { ...system, battery: { ...system.battery!, charge_raise: {
+      alerts: ["Winter Storm Warning", "High Wind Warning"], returns_to_percent: 80, returns_in_s: null } } });
+    const notice = screen.getByText(/charge limit held at full/);
+    expect(notice).toHaveTextContent("Winter Storm Warning and High Wind Warning: charge limit held at full");
+    expect(notice.closest(".app-header")).not.toBeNull();
+    // An indicator for whoever looks, not something to be read out the moment it appears.
+    expect(notice.closest("[role], [aria-live]")).toBeNull();
+  });
+
   it("says in a framed skin's own frame, not a notice, when the readings are no longer current", async () => {
     const { store, emit } = fakeStore();
     render(<App store={store} />);
